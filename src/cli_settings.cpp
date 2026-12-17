@@ -70,7 +70,7 @@ int run_show_settings(int argc, wchar_t** argv) {
         // Switch to the Skills tab by clicking it (control id 97).
         HWND sw = SettingsWindow::handle();
         if (sw) SendMessageW(sw, WM_COMMAND, MAKEWPARAM(97, BN_CLICKED), (LPARAM)GetDlgItem(sw, 97));
-        if (sw && tools_view) SendMessageW(sw, WM_COMMAND, MAKEWPARAM(208, BN_CLICKED), (LPARAM)GetDlgItem(sw, 208));
+        if (sw && tools_view) SendMessageW(sw, WM_COMMAND, MAKEWPARAM(99, BN_CLICKED), (LPARAM)GetDlgItem(sw, 99));
         if (sw && tools_view && demo) {  // scroll to the end of the list and select the last row (the plugin tool)
             for (int i = 0; i < 40; ++i) SendMessageW(sw, WM_MOUSEWHEEL, MAKEWPARAM(0, (short)-120), 0);
             for (int row = 5; row >= 0; --row) if (GetDlgItem(sw, 300 + row)) { SendMessageW(sw, WM_COMMAND, MAKEWPARAM(300 + row, BN_CLICKED), (LPARAM)GetDlgItem(sw, 300 + row)); break; }

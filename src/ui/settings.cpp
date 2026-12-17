@@ -32,14 +32,13 @@ using namespace ui;
 
 enum : int {
     ID_TH_SYS = 90, ID_TH_LIGHT, ID_TH_DARK,
-    ID_NAV_SETTINGS = 96, ID_NAV_SKILLS, ID_NAV_CONV,
+    ID_NAV_SETTINGS = 96, ID_NAV_SKILLS, ID_NAV_CONV, ID_NAV_TOOLS,
     ID_PROVIDER = 100, ID_BASEURL, ID_APIKEY, ID_MODEL, ID_MODELMENU, ID_TEST,
     ID_TIER = 120, ID_DOWNLOAD, ID_DLCANCEL,
     ID_PTT = 140, ID_CORNER, ID_BACKEND, ID_UPDATE, ID_TTS, ID_SUPPRESS, ID_AUTOSTART, ID_HUDMON,
     ID_BIND_ADD = 150, ID_BIND_RESET, ID_CHIP0 = 152,  // ID_CHIP0 + index (0..2)
     ID_SAVE = 160,
     ID_SK_NEW = 200, ID_SK_NAME, ID_SK_DESC, ID_SK_INSTR, ID_SK_SAVE, ID_SK_DELETE,
-    ID_SKMODE_SKILLS = 207, ID_SKMODE_TOOLS,
     ID_CV_TEXT = 210, ID_CV_CLEAR,
     ID_ROW0 = 300,   // skill list rows: ID_ROW0 + visible index
     ID_CROW0 = 500,  // conversation list rows
@@ -308,10 +307,12 @@ void Window::build() {
     subtitle_rc_ = R(SB + M, 56, 700, 20);
     add_button(ID_NAV_SETTINGS, BtnKind::Nav, L"Settings", 16, 88, SB - 32, 42, Surface::Card);
     add_button(ID_NAV_SKILLS, BtnKind::Nav, L"Skills", 16, 136, SB - 32, 42, Surface::Card);
-    add_button(ID_NAV_CONV, BtnKind::Nav, L"Conversations", 16, 184, SB - 32, 42, Surface::Card);
+    add_button(ID_NAV_TOOLS, BtnKind::Nav, L"Tools", 16, 184, SB - 32, 42, Surface::Card);
+    add_button(ID_NAV_CONV, BtnKind::Nav, L"Conversations", 16, 232, SB - 32, 42, Surface::Card);
     items_[ID_NAV_SETTINGS].info.icon = 0;
     items_[ID_NAV_SKILLS].info.icon = 1;
     items_[ID_NAV_CONV].info.icon = 2;
+    items_[ID_NAV_TOOLS].info.icon = 3;
     items_[ID_NAV_SETTINGS].info.selected = true;
     {
         int sw = (SB - 32 - 8) / 3;
@@ -361,7 +362,8 @@ void Window::show_page(int p) {
         reload_convs();
     }
     items_[ID_NAV_SETTINGS].info.selected = p == 0;
-    items_[ID_NAV_SKILLS].info.selected = p == 1;
+    items_[ID_NAV_SKILLS].info.selected = p == 1 && sk_mode_ == 0;
+    items_[ID_NAV_TOOLS].info.selected = p == 1 && sk_mode_ == 1;
     items_[ID_NAV_CONV].info.selected = p == 2;
     RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
@@ -463,9 +465,6 @@ void Window::build_skills(int LX, int RX, int CW, int PAD) {
     // ---- left: skill list
     cards_.push_back({R(LX, 96, CW, 570), L"Your skills", 1});
     sk_card_left_ = cards_.size() - 1;
-    add_button(ID_SKMODE_SKILLS, BtnKind::Segment, L"Skills", W_ - 28 - 2 * 96 - 6, 24, 96, 32, Surface::Bg);
-    add_button(ID_SKMODE_TOOLS, BtnKind::Segment, L"Tools", W_ - 28 - 96, 24, 96, 32, Surface::Bg);
-    items_[ID_SKMODE_SKILLS].info.selected = true;
     sk_list_rc_ = R(LX + PAD, 96 + 54, IW, kRowsVisible * kRowPitch);
     add_button(ID_SK_NEW, BtnKind::Primary, L"+  New skill", LX + PAD, 96 + 570 - PAD - 38, IW, 38);
 
@@ -685,7 +684,7 @@ void Window::draw_all() {
 
     // ---- page title
     static const wchar_t* kTitles[] = {L"Settings", L"Skills", L"Conversations"};
-    std::wstring title = (first_ && page_ == 0) ? L"Welcome to VoiceController" : kTitles[page_];
+    std::wstring title = (first_ && page_ == 0) ? L"Welcome to VoiceController" : (page_ == 1 && sk_mode_) ? L"Tools" : kTitles[page_];
     std::wstring sub = page_ == 0 ? (first_ ? L"Let's get you set up. You can change all of this later from the tray icon."
                                             : L"Choose your AI, voice and controls.")
                      : page_ == 1 ? (sk_mode_ ? L"Everything the assistant can do: built-in tools plus the plugin tools you or the assistant created." : L"Teach the assistant reusable behaviours. Enabled skills are applied to every request.")
@@ -1352,10 +1351,6 @@ std::function<void()> g_tools_changed;  // set by the app: reload plugin tools i
 
 void Window::set_sk_mode(int m) {
     sk_mode_ = m;
-    items_[ID_SKMODE_SKILLS].info.selected = m == 0;
-    items_[ID_SKMODE_TOOLS].info.selected = m == 1;
-    InvalidateRect(GetDlgItem(hwnd_, ID_SKMODE_SKILLS), nullptr, FALSE);
-    InvalidateRect(GetDlgItem(hwnd_, ID_SKMODE_TOOLS), nullptr, FALSE);
     scroll_ = 0;
     if (m == 1) {
         new_mode_ = false;
@@ -1541,7 +1536,8 @@ void Window::on_command(int id, int code) {
     if (id >= ID_ROW0) { on_row_click(id); return; }
     switch (id) {
     case ID_NAV_SETTINGS: show_page(0); break;
-    case ID_NAV_SKILLS: show_page(1); break;
+    case ID_NAV_SKILLS: if (sk_mode_ != 0) set_sk_mode(0); show_page(1); break;
+    case ID_NAV_TOOLS: if (sk_mode_ != 1) set_sk_mode(1); show_page(1); break;
     case ID_NAV_CONV: show_page(2); break;
     case ID_CV_CLEAR: clear_history(); break;
     case ID_TH_SYS: set_theme("system"); break;
@@ -1571,8 +1567,6 @@ void Window::on_command(int id, int code) {
     case ID_TEST: do_test(); break;
     case ID_DOWNLOAD: do_download(); break;
     case ID_DLCANCEL: if (dl_) dl_->cancel = true; break;
-    case ID_SKMODE_SKILLS: if (sk_mode_ != 0) set_sk_mode(0); break;
-    case ID_SKMODE_TOOLS: if (sk_mode_ != 1) set_sk_mode(1); break;
     case ID_SK_NEW: if (sk_mode_) tools_action(id); else begin_new_skill(); break;
     case ID_SK_SAVE: if (sk_mode_) tools_action(id); else save_skill(); break;
     case ID_SK_DELETE: if (sk_mode_) tools_action(id); else delete_skill(); break;

@@ -306,6 +306,9 @@ void draw_button(Canvas& cv, const DRAWITEMSTRUCT& di, const BtnInfo& b) {
             cv.line(cx - 9 * s, cy, cx + 9 * s, cy, ic, lw);
             cv.line(cx - 5 * s, cy - 5 * s, cx + 5 * s, cy + 5 * s, ic, lw);
             cv.line(cx - 5 * s, cy + 5 * s, cx + 5 * s, cy - 5 * s, ic, lw);
+        } else if (b.icon == 3) {  // wrench
+            cv.line(cx - 8 * s, cy + 8 * s, cx + 3 * s, cy - 3 * s, ic, 2.2f * s);
+            cv.stroke_round(D2D1::RectF(cx + 0 * s, cy - 10 * s, cx + 10 * s, cy), 5, ic, lw);
         } else {  // speech bubble
             cv.stroke_round(D2D1::RectF(cx - 9 * s, cy - 8 * s, cx + 9 * s, cy + 5 * s), 4, ic, lw);
             cv.line(cx - 4 * s, cy + 5 * s, cx - 6 * s, cy + 9 * s, ic, lw);
