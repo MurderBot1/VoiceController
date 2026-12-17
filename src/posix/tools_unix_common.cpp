@@ -82,10 +82,10 @@ Argv build_detached(const std::string& program, const std::vector<std::string>& 
 // ---------------------------------------------------------------------------------------------------------------
 
 Session detect_session(const std::string& wayland_display, const std::string& session_type, const std::string& display) {
-    if (!wayland_display.empty()) return Session::Wayland;
+    if (!wayland_display.empty()) return Session::WaylandDesktop;
     std::string st = to_lower(trim(session_type));
-    if (st == "wayland") return Session::Wayland;
-    if (!display.empty() || st == "x11") return Session::X11;
+    if (st == "wayland") return Session::WaylandDesktop;
+    if (!display.empty() || st == "x11") return Session::X11Desktop;
     return Session::None;
 }
 
@@ -659,7 +659,7 @@ std::string get_clipboard_text() {
     if (!r.ok()) return "Error: could not read the clipboard";
     out = r.output;
 #else
-    bool wayland = current_session() == Session::Wayland;
+    bool wayland = current_session() == Session::WaylandDesktop;
     ClipboardBackend b = choose_clipboard_backend(wayland, command_on_path("wl-paste"), command_on_path("xclip"),
                                                   command_on_path("xsel"));
     if (b == ClipboardBackend::None) return "Error: no clipboard tool found (install wl-clipboard or xclip)";
@@ -674,7 +674,7 @@ std::string set_clipboard_text(const std::string& text) {
 #ifdef __APPLE__
     return run({"pbcopy"}, text, 8000).ok() ? "Copied to the clipboard" : "Error: could not write the clipboard";
 #else
-    bool wayland = current_session() == Session::Wayland;
+    bool wayland = current_session() == Session::WaylandDesktop;
     ClipboardBackend b = choose_clipboard_backend(wayland, command_on_path("wl-copy"), command_on_path("xclip"),
                                                   command_on_path("xsel"));
     if (b == ClipboardBackend::None) return "Error: no clipboard tool found (install wl-clipboard or xclip)";

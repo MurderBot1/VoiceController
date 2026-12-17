@@ -38,7 +38,7 @@ std::string trim_nl(std::string s);
 Argv build_detached(const std::string& program, const std::vector<std::string>& args = {});
 
 // Desktop session detection.
-enum class Session { None, X11, Wayland };
+enum class Session { None, X11Desktop, WaylandDesktop };
 Session detect_session(const std::string& wayland_display, const std::string& session_type, const std::string& display);
 Session current_session();
 

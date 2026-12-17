@@ -135,14 +135,14 @@ TEST(unix_find_in_path) {
 }
 
 TEST(unix_detect_session) {
-    CHECK(detect_session("wayland-0", "", "wayland-0") == Session::Wayland);
-    CHECK(detect_session("", "wayland", "") == Session::Wayland);
-    CHECK(detect_session("", "", ":0") == Session::X11);
-    CHECK(detect_session("", "x11", "") == Session::X11);
+    CHECK(detect_session("wayland-0", "", "wayland-0") == Session::WaylandDesktop);
+    CHECK(detect_session("", "wayland", "") == Session::WaylandDesktop);
+    CHECK(detect_session("", "", ":0") == Session::X11Desktop);
+    CHECK(detect_session("", "x11", "") == Session::X11Desktop);
     CHECK(detect_session("", "", "") == Session::None);
     CHECK(detect_session("", "tty", "") == Session::None);
     // WAYLAND_DISPLAY wins over a leftover DISPLAY (XWayland).
-    CHECK(detect_session("wayland-1", "x11", ":0") == Session::Wayland);
+    CHECK(detect_session("wayland-1", "x11", ":0") == Session::WaylandDesktop);
 }
 
 TEST(unix_window_matching) {

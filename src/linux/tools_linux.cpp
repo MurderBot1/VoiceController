@@ -474,7 +474,7 @@ void register_unix_app_tools(Registry& r) {
            Tier::Safe,
            [](const json& a) -> std::string {
                std::string query = a.value("title", "");
-               if (current_session() == Session::Wayland && command_on_path("kdotool")) {
+               if (current_session() == Session::WaylandDesktop && command_on_path("kdotool")) {
                    std::string id = kdotool_search(query);
                    if (id.empty()) return "No window matching '" + query + "'";
                    auto r = run({"kdotool", "windowactivate", id}, {}, 5000);
@@ -503,7 +503,7 @@ void register_unix_app_tools(Registry& r) {
                if (act != "minimize" && act != "maximize" && act != "restore" && act != "snap_left" && act != "snap_right")
                    return "Unknown action '" + act + "'";
                std::string title = a.value("title", "");
-               if (current_session() == Session::Wayland && !have_x11_display()) {
+               if (current_session() == Session::WaylandDesktop && !have_x11_display()) {
                    if (!command_on_path("kdotool")) return "Error: window actions on Wayland require KDE kdotool (or an X11 session)";
                    std::string id = title.empty() ? std::string() : kdotool_search(title);
                    if (id.empty() && title.empty()) kdotool_active_id(&id);
@@ -573,7 +573,7 @@ void register_unix_app_tools(Registry& r) {
            [](const json& a) -> std::string {
                std::string name = trim(a.value("name", ""));
                if (name.empty()) {
-                   if (current_session() == Session::Wayland && !have_x11_display() && command_on_path("kdotool")) {
+                   if (current_session() == Session::WaylandDesktop && !have_x11_display() && command_on_path("kdotool")) {
                        std::string id;
                        if (!kdotool_active_id(&id)) return "No active window";
                        auto r = run({"kdotool", "windowclose", id}, {}, 5000);
@@ -707,7 +707,7 @@ void register_unix_input_tools(Registry& r) {
                if (w.empty()) return "Error: nothing to type";
                if (w.size() > 2000) return "Error: text too long (max 2000 characters)";
                std::string err;
-               if (current_session() == Session::Wayland) {
+               if (current_session() == Session::WaylandDesktop) {
                    if (command_on_path("wtype") || command_on_path("ydotool")) {
                        err = type_text_wayland(text);
                    } else if (have_x11_display() && command_on_path("xdotool")) {
@@ -738,7 +738,7 @@ void register_unix_input_tools(Registry& r) {
                Hotkey h = parse_hotkey(spec);
                if (!h.error.empty()) return h.error;
                std::string err;
-               if (current_session() == Session::Wayland) {
+               if (current_session() == Session::WaylandDesktop) {
                    if (command_on_path("wtype")) {
                        err = send_hotkey_wayland(h);
                    } else if (have_x11_display() && command_on_path("xdotool")) {
@@ -787,7 +787,7 @@ void register_unix_input_tools(Registry& r) {
            [](const json& a) -> std::string {
                ScrollSpec s = parse_scroll(a);
                std::string err;
-               if (current_session() == Session::Wayland) {
+               if (current_session() == Session::WaylandDesktop) {
                    if (command_on_path("ydotool") || (have_x11_display() && command_on_path("xdotool"))) {
                        err = scroll_wayland(s);
                        if (!err.empty()) return err;
