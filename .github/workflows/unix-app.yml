@@ -1,0 +1,177 @@
+name: Unix app (Qt 6, macOS + Linux)
+
+# Builds, tests and packages the Qt 6 desktop app on macOS (arm64 + x86_64) and Linux (x86_64 + aarch64).
+# Uploads workflow artifacts only; releases are produced exclusively by release.yml on main.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unix-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-22.04 }
+          - { arch: aarch64, runner: ubuntu-22.04-arm }
+    env:
+      VERSION: 0.0.0
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v4
+
+      # qt6-base-dev = Qt 6 dev packages; xvfb + X11/XTest headers are used by the A08 hotkey integration test;
+      # xauth is required by xvfb-run. Ubuntu 22.04 keeps the built AppImage's glibc requirement low (2.35).
+      - name: Install packages (Qt 6, X11/XTest test deps, AppImage tooling)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config \
+            libcurl4-openssl-dev \
+            qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins \
+            libgl1-mesa-dev libegl1-mesa-dev \
+            libxkbcommon-dev libxkbcommon-x11-0 libdbus-1-dev \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
+            xvfb xauth libxtst-dev libxtst6 libx11-dev libxi-dev \
+            patchelf desktop-file-utils file
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVC_VERSION="$VERSION" -DVC_BUILD_QT=ON
+
+      - name: Detect Qt app target
+        id: qt
+        run: |
+          if cmake --build build --target help | grep -qE '^\.\.\. voicecontroller([ :]|$)'; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::voicecontroller target is not defined yet (cmake/modules/qt.cmake from A09 not merged); skipping Qt smoke tests and packaging"
+          fi
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Smoke test the CLI
+        run: build/voicecontroller_cli --version
+
+      - name: Smoke test the Qt app (offscreen)
+        if: steps.qt.outputs.present == 'true'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          test -x build/voicecontroller
+          build/voicecontroller --version
+
+      - name: Package AppImage + tar.gz
+        if: steps.qt.outputs.present == 'true'
+        run: |
+          packaging/linux/make_appimage.sh --build-dir build --arch "${{ matrix.arch }}" --version "$VERSION" --out-dir dist
+          ls -lh dist
+
+      - name: Smoke test the packaged AppImage
+        if: steps.qt.outputs.present == 'true'
+        env:
+          QT_QPA_PLATFORM: offscreen
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          chmod +x "dist/VoiceController-linux-${{ matrix.arch }}.AppImage"
+          "dist/VoiceController-linux-${{ matrix.arch }}.AppImage" --version
+
+      - name: Upload Linux app
+        if: steps.qt.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unix-app-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }
+          - { arch: x86_64, runner: macos-15-intel }
+    env:
+      VERSION: 0.0.0
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6 (Homebrew)
+        run: |
+          brew install qt@6
+          QT_PREFIX="$(brew --prefix qt@6)"
+          echo "QT_PREFIX=$QT_PREFIX" >> "$GITHUB_ENV"
+          echo "$QT_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVC_VERSION="$VERSION"
+          -DVC_BUILD_QT=ON -DCMAKE_PREFIX_PATH="$QT_PREFIX"
+
+      - name: Detect Qt app target
+        id: qt
+        run: |
+          if cmake --build build --target help | grep -qE '^\.\.\. voicecontroller([ :]|$)'; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::voicecontroller target is not defined yet (cmake/modules/qt.cmake from A09 not merged); skipping Qt smoke tests and packaging"
+          fi
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Smoke test the CLI
+        run: build/voicecontroller_cli --version
+
+      - name: Smoke test the Qt app (offscreen)
+        if: steps.qt.outputs.present == 'true'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          test -x build/voicecontroller
+          build/voicecontroller --version
+
+      - name: Package VoiceController.app
+        if: steps.qt.outputs.present == 'true'
+        run: |
+          packaging/macos/make_app.sh --build-dir build --arch "${{ matrix.arch }}" --version "$VERSION" --out-dir dist
+          ls -lh dist
+
+      - name: Smoke test the bundled app (offscreen)
+        if: steps.qt.outputs.present == 'true'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: build/VoiceController.app/Contents/MacOS/voicecontroller --version
+
+      - name: Upload macOS app
+        if: steps.qt.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unix-app-macos-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
