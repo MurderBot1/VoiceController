@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+		Hardened-runtime entitlements for the Developer ID signed build.
+		The app is not sandboxed: no com.apple.security.app-sandbox key here.
+		Portal-style permission prompts (microphone, Apple Events, Accessibility) are driven by the
+		NS*UsageDescription strings in Info.plist.in.
+	-->
+	<!-- Microphone capture via miniaudio/CoreAudio. -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<!-- Speech runtime packs (sherpa-onnx) are downloaded on demand and loaded with dlopen from the data dir;
+	     the hardened runtime rejects unsigned/loosely-signed dylibs without this exception. -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>
