@@ -8,6 +8,7 @@
 #include <string>
 
 #include "agent/runner.h"
+#include "agent/skills.h"
 #include "agent/types.h"
 #include "app/secrets.h"
 #include "audio/recorder.h"
@@ -153,7 +154,9 @@ int cmd_ask(const Config& cfg, int argc, wchar_t** argv) {
     hooks.on_tool = [](const std::string&, const std::string& s) { out("  tool: " + s); };
     hooks.confirm = [&](const std::string& what) { out("  confirm needed: " + what + (yes ? " -> allowed (--yes)" : " -> denied")); return yes; };
     auto t0 = std::chrono::steady_clock::now();
-    auto r = ag.run(*provider, text, {}, hooks);
+    agent::RunContext ctx;
+    ctx.skills_text = skills::prompt_section(skills::load());  // same skill instructions the app gives the assistant
+    auto r = ag.run(*provider, text, ctx, hooks);
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     out(r.ok ? "answer (" + std::to_string(ms) + " ms): " + r.answer : "ERROR: " + r.error);
     return r.ok ? 0 : 5;

@@ -387,3 +387,9 @@ The settings window now has a left sidebar with **Settings**, **Skills** and **C
 - **Reply:** click a card (it gets an accent outline and "Selected - hold the record button to reply"), then hold the record button; the recording continues that conversation's agent. Click the card again to deselect. A card that is still working can't be replied to.
 - Speech is serialised (one answer is spoken at a time, never while you are recording) and confirmation prompts are shown one at a time.
 - Dev builds only: `VoiceController.exe --say "text"` submits typed text to the running app (replies to the selected card), used for automated end-to-end tests.
+
+### Plugin tools, Create tool skill, macOS/Linux core (UI v3)
+- **Plugin tools** (`src/tools/plugins.*`, spec in `docs/PLUGIN_TOOLS.md`): JSON manifests in `<app data>/tools/` are loaded at startup into the tool registry. A tool is either `command` (argv per OS under `windows`/`macos`/`linux`/`default`, no shell, `{{param}}` fills one argv element) or `script` (python/node/pwsh, args as JSON on stdin + `VC_ARG_*`). Default tier is **confirm**. Examples in `examples/tools/`.
+- **Create tool skill:** second built-in skill; gives the assistant `create_tool` (confirm tier, always saved as confirm, hot-reloads) and `delete_tool`. Verified with a local model: "create a tool called host_name..." produced a working cross-OS `hostname` tool.
+- **Registry** is thread-safe and keeps replaced tools alive, so reloading plugins cannot invalidate a tool that another conversation is running.
+- **macOS / Linux:** `vc_portable_core` + `voicecontroller_cli` (agent, providers, skills, history, plugin tools, portable built-in tools, libcurl HTTP) build and pass tests on Linux, macOS and Windows in CI (`portable.yml`). No GUI, push-to-talk, audio, speech or installer there yet; see `docs/PORTING.md`.
