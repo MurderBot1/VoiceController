@@ -4,6 +4,8 @@
 #include <uxtheme.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cctype>
 #include <ctime>
 #include <map>
 #include <memory>
@@ -14,6 +16,8 @@
 #include "agent/skills.h"
 #include "agent/types.h"
 #include "app/secrets.h"
+#include "platform/binding_util.h"
+#include "platform/hotkey.h"
 #include "ui/theme.h"
 #include "util.h"
 #include "version.h"
@@ -28,6 +32,7 @@ enum : int {
     ID_PROVIDER = 100, ID_BASEURL, ID_APIKEY, ID_MODEL, ID_MODELMENU, ID_TEST,
     ID_TIER = 120, ID_DOWNLOAD, ID_DLCANCEL,
     ID_PTT = 140, ID_CORNER, ID_BACKEND, ID_UPDATE, ID_TTS, ID_SUPPRESS, ID_AUTOSTART, ID_HUDMON,
+    ID_BIND_ADD = 150, ID_BIND_RESET, ID_CHIP0 = 152,  // ID_CHIP0 + index (0..2)
     ID_SAVE = 160,
     ID_SK_NEW = 200, ID_SK_NAME, ID_SK_DESC, ID_SK_INSTR, ID_SK_SAVE, ID_SK_DELETE,
     ID_CV_TEXT = 210, ID_CV_CLEAR,
@@ -53,8 +58,9 @@ struct Frame { RECT r; int page; };
 
 class Window {
 public:
-    Window(HINSTANCE inst, Config cfg, HardwareInfo hw, bool first, std::function<void(const Config&)> on_save)
-        : inst_(inst), cfg_(std::move(cfg)), hw_(std::move(hw)), first_(first), on_save_(std::move(on_save)) {}
+    Window(HINSTANCE inst, Config cfg, HardwareInfo hw, bool first, std::function<void(const Config&)> on_save,
+           platform::HotkeyListener* hotkeys)
+        : inst_(inst), cfg_(std::move(cfg)), hw_(std::move(hw)), first_(first), on_save_(std::move(on_save)), hotkeys_(hotkeys) {}
     bool create();
     HWND hwnd() const { return hwnd_; }
     static LRESULT CALLBACK proc(HWND, UINT, WPARAM, LPARAM);
@@ -78,8 +84,19 @@ private:
     void draw_all();
     void draw_item(const DRAWITEMSTRUCT& di);
     void draw_skill_row(const DRAWITEMSTRUCT& di);
+    void draw_chip(const DRAWITEMSTRUCT& di);
     LRESULT on_ctlcolor(HDC dc, HWND ctl);
     void on_command(int id, int code);
+    // push-to-talk binding control (Controls card)
+    void rebuild_chips();
+    void on_chip_click(int id);
+    void remove_binding(int index);
+    void reset_bindings();
+    void start_capture(bool add);
+    void cancel_capture();
+    void finish_capture(const platform::Binding& b);
+    void update_binding_ui();
+    void ensure_hotkeys();
     void on_provider_changed(bool user);
     void set_theme(const std::string& m);
     void refresh_theme();
@@ -157,6 +174,21 @@ private:
     bool new_mode_ = false;
     std::wstring sk_status_;
     bool sk_status_ok_ = true;
+
+    // push-to-talk binding control
+    platform::HotkeyListener* hotkeys_ = nullptr;
+    std::unique_ptr<platform::HotkeyListener> owned_hotkeys_;
+    std::shared_ptr<std::atomic<bool>> life_ = std::make_shared<std::atomic<bool>>(true);
+    std::vector<platform::Binding> bindings_;
+    std::vector<int> chip_ids_;
+    int sel_binding_ = 0;
+    bool capturing_ = false;
+    bool capture_add_ = false;
+    int capture_index_ = 0;
+    int capture_gen_ = 0;
+    std::wstring capture_status_;
+    int bind_x_ = 0, bind_y_ = 182, bind_w_ = 0;
+    RECT bind_warn_rc_{};
 
     // conversations
     std::vector<history::Entry> convs_;
@@ -295,6 +327,7 @@ void Window::build() {
 }
 
 void Window::show_page(int p) {
+    if (p != 0 && capturing_) cancel_capture();
     page_ = p;
     for (int pg = 0; pg < 3; ++pg)
         for (int id : page_ids_[pg]) ShowWindow(GetDlgItem(hwnd_, id), pg == p ? SW_SHOW : SW_HIDE);
@@ -352,18 +385,34 @@ void Window::build_general(int LX, int RX, int CW, int PAD) {
     dl_rc_ = R(LX + PAD, ry + 66, IW, 34);
 
     // ---- right: controls card
-    cards_.push_back({R(RX, 96, CW, 452), L"Controls", 0});
-    ry = 96 + 54;
-    add_dropdown(ID_PTT, L"Push-to-talk button", {L"Mouse 4  (Back side button)", L"Mouse 5  (Forward side button)", L"Either side button"},
-                 cfg_.ptt_button == "xbutton2" ? 1 : cfg_.ptt_button == "both" ? 2 : 0, RX + PAD, ry, IW);
-    ry += 66;
+    cards_.push_back({R(RX, 96, CW, 476), L"Controls", 0});
+    // push-to-talk binding control: label + action buttons on one row, chips below, warnings under them
+    add_label(L"Push-to-talk", RX + PAD, 152, 118, 16);
+    {
+        const int row_y = 144, gap = 8, reset_w = 132, add_w = 56, change_w = 82;
+        int bx = RX + PAD + IW;
+        bx -= reset_w; add_button(ID_BIND_RESET, BtnKind::Secondary, L"Reset to default", bx, row_y, reset_w, 32);
+        bx -= gap + add_w; add_button(ID_BIND_ADD, BtnKind::Secondary, L"Add", bx, row_y, add_w, 32);
+        bx -= gap + change_w; add_button(ID_PTT, BtnKind::Secondary, L"Change", bx, row_y, change_w, 32);
+    }
+    bind_x_ = RX + PAD;
+    bind_y_ = 182;
+    bind_w_ = IW;
+    bind_warn_rc_ = R(RX + PAD, 218, IW, 52);
+    bindings_ = platform::Binding::parse_list(cfg_.ptt_bindings);
+    if (bindings_.empty()) bindings_ = platform::Binding::parse_list("mouse:x1");
+    if ((int)bindings_.size() > 3) bindings_.resize(3);
+    sel_binding_ = 0;
+    rebuild_chips();
+
+    ry = 272;
     {   // HUD position and monitor share one row
         int half = (IW - 12) / 2;
         add_dropdown(ID_CORNER, L"HUD position", {L"Bottom right", L"Bottom left"}, cfg_.corner == "bottom_left" ? 1 : 0, RX + PAD, ry, half);
         add_dropdown(ID_HUDMON, L"HUD monitor", {L"Main monitor", L"Monitor of the active window"}, cfg_.hud_monitor == "active" ? 1 : 0,
                      RX + PAD + half + 12, ry, half);
     }
-    ry += 66;
+    ry += 62;
     int bsel = 0;
     for (int i = 0; i < 4; ++i) if (cfg_.backend_override == kBackendValues[i]) bsel = i;
     add_dropdown(ID_BACKEND, L"Speech engine", {L"Auto-detect  (recommended)", L"NVIDIA GPU  (CUDA)", L"AMD / Intel GPU  (DirectML)", L"CPU only"}, bsel,
@@ -373,22 +422,23 @@ void Window::build_general(int LX, int RX, int CW, int PAD) {
         std::string gpu = hw_.best() ? hw_.best()->name : "no GPU detected";
         labels_.push_back({widen("Detected: " + gpu), detected_rc_, Style::Small, true, 0});
     }
-    ry += 66;
+    ry += 62;
     add_dropdown(ID_UPDATE, L"Updates", {L"Install updates automatically", L"Notify me only", L"Never check"},
                  cfg_.update_mode == "notify" ? 1 : cfg_.update_mode == "off" ? 2 : 0, RX + PAD, ry, IW);
-    ry += 70;
+    ry += 62;
     add_toggle(ID_TTS, L"Speak answers aloud", cfg_.tts_enabled, RX + PAD, ry, IW);
-    ry += 40;
-    add_toggle(ID_SUPPRESS, L"Block browser Back/Forward while held", cfg_.suppress_default_action, RX + PAD, ry, IW);
-    ry += 40;
+    ry += 34;
+    add_toggle(ID_SUPPRESS, L"Block default action while held", cfg_.suppress_default_action, RX + PAD, ry, IW);
+    ry += 34;
     add_toggle(ID_AUTOSTART, L"Start with Windows", cfg_.autostart, RX + PAD, ry, IW);
+    update_binding_ui();
 
-    // ---- right: privacy card
-    int py = 96 + 452 + 16;
+    // ---- right: privacy card (kept directly under the controls card)
+    int py = 96 + 476 + 8;
     cards_.push_back({R(RX, py, CW, 106), L"Privacy", 0});
     add_label(L"Speech recognition and spoken replies always run on your PC. With a cloud AI provider, only the transcribed text and the "
               L"results of tool calls are sent to that provider.",
-              RX + PAD, py + 46, IW, 52, Style::Small, true);
+              RX + PAD, py + 44, IW, 52, Style::Small, true);
 }
 
 void Window::build_skills(int LX, int RX, int CW, int PAD) {
@@ -415,6 +465,171 @@ void Window::build_skills(int LX, int RX, int CW, int PAD) {
     add_button(ID_SK_SAVE, BtnKind::Primary, L"Save skill", RX + PAD + IW - 130, 96 + 570 - PAD - 38, 130, 38);
     add_label(L"Tip: say \"create a skill that...\" and the assistant writes one for you (while Create skill is switched on).", RX + PAD,
               96 + 570 - PAD - 38 - 50, IW, 36, Style::Small, true);
+}
+
+// ------------------------------------------------------------------------------------------ binding control
+void Window::ensure_hotkeys() {
+    if (hotkeys_) return;
+    owned_hotkeys_ = platform::make_hotkey_listener();
+    if (!owned_hotkeys_) return;
+    std::string err;
+    if (!owned_hotkeys_->start([](bool, const platform::Binding&) {}, &err)) {
+        log("settings: hotkey listener failed to start: %s", err.c_str());
+        owned_hotkeys_.reset();
+        return;
+    }
+    hotkeys_ = owned_hotkeys_.get();
+}
+
+void Window::rebuild_chips() {
+    for (int id : chip_ids_) {
+        if (HWND h = GetDlgItem(hwnd_, id)) DestroyWindow(h);
+    }
+    chip_ids_.clear();
+    DWORD vis = page_ == 0 ? WS_VISIBLE : 0;
+    if (capturing_) {
+        int id = ID_CHIP0;
+        HWND b = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | vis | WS_TABSTOP | BS_OWNERDRAW, S(bind_x_), S(bind_y_), S(bind_w_), S(34),
+                                 hwnd_, (HMENU)(INT_PTR)id, inst_, nullptr);
+        if (b) { enable_hover(b); chip_ids_.push_back(id); page_ids_[0].push_back(id); }
+    } else {
+        int n = (int)bindings_.size();
+        int w = n <= 1 ? std::min(220, bind_w_) : (bind_w_ - 8 * (n - 1)) / n;
+        for (int i = 0; i < n; ++i) {
+            int id = ID_CHIP0 + i;
+            HWND b = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | vis | WS_TABSTOP | BS_OWNERDRAW, S(bind_x_ + i * (w + 8)), S(bind_y_),
+                                     S(w), S(34), hwnd_, (HMENU)(INT_PTR)id, inst_, nullptr);
+            if (b) { enable_hover(b); chip_ids_.push_back(id); page_ids_[0].push_back(id); }
+        }
+    }
+    inval(R(bind_x_, bind_y_, bind_w_, 36));
+}
+
+void Window::on_chip_click(int id) {
+    if (capturing_) {
+        if (id == ID_CHIP0) cancel_capture();
+        return;
+    }
+    int idx = id - ID_CHIP0;
+    if (idx < 0 || idx >= (int)bindings_.size()) return;
+    POINT pt;
+    GetCursorPos(&pt);
+    RECT r;
+    GetWindowRect(GetDlgItem(hwnd_, id), &r);
+    if (pt.x >= r.right - S(28)) {
+        remove_binding(idx);
+        return;
+    }
+    sel_binding_ = idx;
+    for (int cid : chip_ids_)
+        if (HWND h = GetDlgItem(hwnd_, cid)) InvalidateRect(h, nullptr, FALSE);
+    update_binding_ui();
+}
+
+void Window::remove_binding(int index) {
+    if (index < 0 || index >= (int)bindings_.size()) return;
+    bindings_.erase(bindings_.begin() + index);
+    if (bindings_.empty()) {
+        bindings_ = platform::Binding::parse_list("mouse:x1");
+        capture_status_ = L"Reset to the default (Mouse 4 - Back).";
+    } else {
+        capture_status_.clear();
+    }
+    sel_binding_ = std::clamp(sel_binding_, 0, (int)bindings_.size() - 1);
+    rebuild_chips();
+    update_binding_ui();
+}
+
+void Window::reset_bindings() {
+    if (capturing_) cancel_capture();
+    bindings_ = platform::Binding::parse_list("mouse:x1");
+    sel_binding_ = 0;
+    capture_status_ = L"Reset to the default (Mouse 4 - Back).";
+    rebuild_chips();
+    update_binding_ui();
+}
+
+void Window::start_capture(bool add) {
+    if (capturing_) {
+        cancel_capture();
+        return;
+    }
+    ensure_hotkeys();
+    if (!hotkeys_) {
+        capture_status_ = L"Global push-to-talk input is unavailable.";
+        inval(bind_warn_rc_);
+        return;
+    }
+    if (bindings_.empty()) bindings_ = platform::Binding::parse_list("mouse:x1");
+    capturing_ = true;
+    capture_add_ = add;
+    capture_index_ = add ? -1 : std::clamp(sel_binding_, 0, (int)bindings_.size() - 1);
+    capture_status_.clear();
+    sel_binding_ = std::clamp(sel_binding_, 0, (int)bindings_.size() - 1);
+    const int gen = ++capture_gen_;
+    auto life = life_;
+    hotkeys_->capture([this, gen, life](const platform::Binding& b) {
+        // Called on the hotkey hook thread (or synchronously for an immediate cancel): marshal to the UI thread.
+        ui_post([this, gen, life, b] {
+            if (!life->load()) return;
+            if (gen != capture_gen_ || !capturing_) return;
+            finish_capture(b);
+        });
+    });
+    rebuild_chips();
+    update_binding_ui();
+}
+
+void Window::cancel_capture() {
+    if (!capturing_) return;
+    ++capture_gen_;  // ignore any callback still in flight
+    capturing_ = false;
+    if (hotkeys_) hotkeys_->cancel_capture();
+    capture_status_ = L"Capture cancelled.";
+    rebuild_chips();
+    update_binding_ui();
+}
+
+void Window::finish_capture(const platform::Binding& b) {
+    capturing_ = false;
+    ++capture_gen_;
+    bool ok = false;
+    if (b.valid()) {
+        std::string desc = b.describe();
+        if (!desc.empty()) {
+            if (capture_add_) {
+                if ((int)bindings_.size() < 3) {
+                    bindings_.push_back(b);
+                    sel_binding_ = (int)bindings_.size() - 1;
+                    capture_status_ = L"Added " + widen(desc) + L".";
+                    ok = true;
+                }
+            } else if (capture_index_ >= 0 && capture_index_ < (int)bindings_.size()) {
+                bindings_[capture_index_] = b;
+                sel_binding_ = capture_index_;
+                capture_status_ = L"Changed to " + widen(desc) + L".";
+                ok = true;
+            }
+        }
+    }
+    if (!ok) capture_status_ = L"Capture cancelled.";
+    rebuild_chips();
+    update_binding_ui();
+}
+
+void Window::update_binding_ui() {
+    if (HWND b = GetDlgItem(hwnd_, ID_PTT)) {
+        set_caption(ID_PTT, capturing_ ? L"Cancel" : L"Change");
+        EnableWindow(b, TRUE);
+    }
+    if (HWND b = GetDlgItem(hwnd_, ID_BIND_ADD)) EnableWindow(b, !capturing_ && (int)bindings_.size() < 3);
+    if (HWND b = GetDlgItem(hwnd_, ID_BIND_RESET)) {
+        bool is_default = bindings_.size() == 1 && bindings_[0].to_string() == "mouse:x1";
+        EnableWindow(b, !capturing_ && !is_default);
+    }
+    inval(bind_warn_rc_);
+    for (int cid : chip_ids_)
+        if (HWND h = GetDlgItem(hwnd_, cid)) InvalidateRect(h, nullptr, FALSE);
 }
 
 // ------------------------------------------------------------------------------------------ painting
@@ -489,6 +704,23 @@ void Window::draw_all() {
         } else {
             cv_.text(dl_text_, RF(dl_rc_), Style::Small, col(p.sub), Align::Left, false, true);
         }
+        {   // binding status line + warnings under the binding control
+            float bx = (float)bind_warn_rc_.left, bw = (float)(bind_warn_rc_.right - bind_warn_rc_.left);
+            float by = (float)bind_warn_rc_.top, bb = (float)bind_warn_rc_.bottom, yy = by;
+            if (!capture_status_.empty()) {
+                cv_.text(capture_status_, D2D1::RectF(bx, yy, bx + bw, yy + 16 * s), Style::Small, col(p.sub), Align::Left, false, true);
+                yy += 16 * s;
+            }
+            auto lines = binding_warning_lines(bindings_, toggles_[ID_SUPPRESS]);
+            if (!lines.empty() && yy < bb) {
+                std::wstring wt;
+                for (size_t i = 0; i < lines.size(); ++i) {
+                    if (i) wt += L"\n";
+                    wt += widen(lines[i]);
+                }
+                cv_.text(wt, D2D1::RectF(bx, yy, bx + bw, bb), Style::Small, col(p.danger), Align::Left, false, true);
+            }
+        }
         cv_.text(first_ ? L"Your choices are saved when you finish setup." : L"Changes are applied when you click Save.", RF(hint_rc_), Style::Small,
                  col(p.sub), Align::Left, true);
     } else if (page_ == 1) {
@@ -559,8 +791,38 @@ void Window::draw_skill_row(const DRAWITEMSTRUCT& di) {
     bcv_.end();
 }
 
+void Window::draw_chip(const DRAWITEMSTRUCT& di) {
+    const Palette& p = palette();
+    RECT rc = di.rcItem;
+    float w = (float)(rc.right - rc.left), h = (float)(rc.bottom - rc.top), s = bcv_.s();
+    if (!bcv_.begin(di.hDC, rc)) return;
+    bcv_.clear(col(p.card));
+    D2D1_RECT_F r = D2D1::RectF(0, 0, w, h);
+    bool hover = is_hovered(di.hwndItem);
+    if (capturing_) {
+        bcv_.fill_round(r, 10, col(p.input_bg));
+        bcv_.stroke_round(r, 10, col(p.accent), 1.6f);
+        bcv_.text(L"Press a key or mouse button... (Esc to cancel)", D2D1::RectF(12 * s, 0, w - 12 * s, h), Style::Small, col(p.text),
+                  Align::Left, true);
+    } else {
+        int idx = (int)di.CtlID - ID_CHIP0;
+        bool sel = idx == sel_binding_;
+        bcv_.fill_round(r, 10, col(hover || sel ? p.hover_fill : p.input_bg));
+        bcv_.stroke_round(r, 10, col(sel ? p.accent : p.input_border), sel ? 1.6f : 1.f);
+        float xw = 26 * s;
+        std::string desc = idx >= 0 && idx < (int)bindings_.size() ? bindings_[idx].describe() : std::string();
+        bcv_.text(widen(desc), D2D1::RectF(10 * s, 0, w - xw, h), Style::Small, col(p.text), Align::Left, true);
+        float cx = w - xw / 2 - 1 * s, cy = h / 2, q = 4 * s;
+        D2D1_COLOR_F xc = col(hover ? p.text : p.sub);
+        bcv_.line(cx - q, cy - q, cx + q, cy + q, xc, 1.5f * s);
+        bcv_.line(cx - q, cy + q, cx + q, cy - q, xc, 1.5f * s);
+    }
+    bcv_.end();
+}
+
 void Window::draw_item(const DRAWITEMSTRUCT& di) {
     int id = (int)di.CtlID;
+    if (id >= ID_CHIP0 && id < ID_CHIP0 + 3) { draw_chip(di); return; }
     if (id >= ID_CROW0) { draw_conv_row(di); return; }
     if (id >= ID_ROW0) { draw_skill_row(di); return; }
     auto it = items_.find(id);
@@ -804,8 +1066,8 @@ void Window::do_save() {
     if (c.model.empty()) c.model = Config::default_model(c.provider);
     std::string key = text_of(ID_APIKEY);
     if (!key.empty()) secrets::set_key(c.provider, key);
-    int ptt = dd_sel(ID_PTT);
-    c.ptt_button = ptt == 1 ? "xbutton2" : ptt == 2 ? "both" : "xbutton1";
+    c.ptt_bindings = platform::Binding::list_to_string(bindings_);
+    if (c.ptt_bindings.empty()) c.ptt_bindings = "mouse:x1";
     c.corner = dd_sel(ID_CORNER) == 1 ? "bottom_left" : "bottom_right";
     c.hud_monitor = dd_sel(ID_HUDMON) == 1 ? "active" : "primary";
     std::string newbe = kBackendValues[std::clamp(dd_sel(ID_BACKEND), 0, 3)];
@@ -1064,6 +1326,7 @@ void Window::on_command(int id, int code) {
         if (idx >= 0 && idx < (int)convs_.size()) select_conv(idx);
         return;
     }
+    if (id >= ID_CHIP0 && id < ID_CHIP0 + 3) { on_chip_click(id); return; }
     if (id >= ID_ROW0) { on_row_click(id); return; }
     switch (id) {
     case ID_NAV_SETTINGS: show_page(0); break;
@@ -1073,11 +1336,15 @@ void Window::on_command(int id, int code) {
     case ID_TH_SYS: set_theme("system"); break;
     case ID_TH_LIGHT: set_theme("light"); break;
     case ID_TH_DARK: set_theme("dark"); break;
-    case ID_PROVIDER: case ID_TIER: case ID_PTT: case ID_CORNER: case ID_HUDMON: case ID_BACKEND: case ID_UPDATE: pick_dropdown(id); break;
+    case ID_PROVIDER: case ID_TIER: case ID_CORNER: case ID_HUDMON: case ID_BACKEND: case ID_UPDATE: pick_dropdown(id); break;
+    case ID_PTT: start_capture(false); break;
+    case ID_BIND_ADD: start_capture(true); break;
+    case ID_BIND_RESET: reset_bindings(); break;
     case ID_TTS: case ID_SUPPRESS: case ID_AUTOSTART:
         toggles_[id] = !toggles_[id];
         items_[id].info.selected = toggles_[id];
         InvalidateRect(GetDlgItem(hwnd_, id), nullptr, FALSE);
+        if (id == ID_SUPPRESS) inval(bind_warn_rc_);
         break;
     case ID_MODELMENU: {
         HMENU menu = CreatePopupMenu();
@@ -1097,7 +1364,13 @@ void Window::on_command(int id, int code) {
     case ID_SK_SAVE: save_skill(); break;
     case ID_SK_DELETE: delete_skill(); break;
     case ID_SAVE: do_save(); break;
-    case IDCANCEL: DestroyWindow(hwnd_); break;
+    case IDCANCEL:
+        if (capturing_) {
+            cancel_capture();  // Esc / Cancel while listening: keep the window open
+            break;
+        }
+        DestroyWindow(hwnd_);
+        break;
     }
 }
 
@@ -1135,6 +1408,16 @@ LRESULT CALLBACK Window::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_CLOSE: DestroyWindow(h); return 0;
         case WM_DESTROY:
             if (self->dl_) self->dl_->cancel = true;
+            self->life_->store(false);
+            if (self->capturing_) {
+                self->capturing_ = false;
+                ++self->capture_gen_;
+                if (self->hotkeys_) self->hotkeys_->cancel_capture();
+            }
+            if (self->owned_hotkeys_) {
+                self->owned_hotkeys_->stop();
+                self->owned_hotkeys_.reset();
+            }
             if (instance == self) instance = nullptr;
             ui::set_mode(self->orig_mode_);  // Cancel reverts a previewed theme
             if (self->edit_font_) DeleteObject(self->edit_font_);
@@ -1148,14 +1431,55 @@ LRESULT CALLBACK Window::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 }  // namespace
 
+namespace {
+bool is_typing_key(const platform::Binding& b) {
+    if (b.kind != platform::Binding::Kind::Key || b.modifiers != 0) return false;
+    if (b.key == "space") return true;
+    if (b.key.size() != 1) return false;
+    char c = b.key[0];
+    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+}
+
+std::string lower_first(std::string s) {
+    if (!s.empty()) s[0] = (char)std::tolower((unsigned char)s[0]);
+    return s;
+}
+}  // namespace
+
+std::vector<std::string> binding_warning_lines(const std::vector<platform::Binding>& bindings, bool suppress_default) {
+    std::vector<std::string> out;
+    auto add = [&](const std::string& line) {
+        if (std::find(out.begin(), out.end(), line) == out.end()) out.push_back(line);
+    };
+    for (size_t i = 0; i < bindings.size(); ++i) {
+        const auto& b = bindings[i];
+        std::string desc = b.describe();
+        if (desc.empty()) continue;
+        if (b.kind == platform::Binding::Kind::Mouse) {
+            std::string w = platform::binding_warning(b);
+            if (!w.empty()) add(desc + ": " + lower_first(w));
+        } else if (b.kind == platform::Binding::Kind::Key) {
+            if (b.modifiers == 0 && b.key == "escape") add(desc + ": Esc cancels capture, choose another key");
+            if (suppress_default && is_typing_key(b)) add(desc + ": typing that key will stop working in other apps");
+        }
+        for (size_t j = 0; j < i; ++j) {
+            if (bindings[j] == b) {
+                add(desc + " is listed more than once");
+                break;
+            }
+        }
+    }
+    return out;
+}
+
 void SettingsWindow::open(HINSTANCE inst, const Config& current, const HardwareInfo& hw, bool first_run,
-                          std::function<void(const Config&)> on_save) {
+                          std::function<void(const Config&)> on_save, platform::HotkeyListener* hotkeys) {
     if (Window::instance) {
         ShowWindow(Window::instance->hwnd(), SW_RESTORE);
         SetForegroundWindow(Window::instance->hwnd());
         return;
     }
-    auto* w = new Window(inst, current, hw, first_run, std::move(on_save));
+    auto* w = new Window(inst, current, hw, first_run, std::move(on_save), hotkeys);
     Window::instance = w;
     if (!w->create()) {
         Window::instance = nullptr;
