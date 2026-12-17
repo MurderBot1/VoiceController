@@ -401,7 +401,7 @@ void bring_frame_to_front(GDBusConnection* c, const AtspiRef& frame) {
     std::vector<uint32_t> st = at_states(c, frame);
     if (has_state(st, kStateActive)) return;
     at_grab_focus(c, frame);
-    if (current_session() == Session::Wayland) return;  // wmctrl / xdotool only drive X11 / XWayland windows
+    if (current_session() == Session::WaylandDesktop) return;  // wmctrl / xdotool only drive X11 / XWayland windows
     std::string title = at_name(c, frame);
     if (title.empty()) return;
     if (command_on_path("wmctrl")) {
@@ -431,7 +431,7 @@ public:
     InputInjector& operator=(const InputInjector&) = delete;
 
     bool open() {
-        bool wayland = current_session() == Session::Wayland;
+        bool wayland = current_session() == Session::WaylandDesktop;
         have_xdotool_ = command_on_path("xdotool");
 #if defined(VC_HAVE_X11) && defined(VC_HAVE_XTEST)
         if (!wayland) {
@@ -709,7 +709,7 @@ ActivateOutcome activate_linux(GDBusConnection* c, const AtspiRef& ref, const st
                                int w, int h, bool has_ext) {
     if (at_do_action(c, ref)) return ActivateOutcome::Ok;
     if (!has_ext || w < 2 || h < 2) return ActivateOutcome::Failed;
-    if (current_session() == Session::Wayland) return ActivateOutcome::WaylandNoCoords;
+    if (current_session() == Session::WaylandDesktop) return ActivateOutcome::WaylandNoCoords;
     AtspiRef frame = frame_from_token(token);
     if (!frame.path.empty()) bring_frame_to_front(c, frame);
     usleep(80 * 1000);
@@ -849,7 +849,7 @@ std::string browser_type_impl(const json& a) {
         AtspiRef frame = frame_from_token(token);
         if (!frame.path.empty()) bring_frame_to_front(bus.a11y, frame);
         bool focused = at_grab_focus(bus.a11y, target);
-        if (!focused && has_ext && w >= 2 && h >= 2 && current_session() != Session::Wayland) {
+        if (!focused && has_ext && w >= 2 && h >= 2 && current_session() != Session::WaylandDesktop) {
             usleep(80 * 1000);
             coordinate_click(x, y, w, h);
         }
@@ -973,7 +973,7 @@ std::string browser_tabs_impl(const json& a) {
         if (!ok) {
             int x = 0, y = 0, w = 0, h = 0;
             if (at_extents(bus.a11y, refs[pick], &x, &y, &w, &h) && w >= 2 && h >= 2 &&
-                current_session() != Session::Wayland) {
+                current_session() != Session::WaylandDesktop) {
                 bring_frame_to_front(bus.a11y, win.frame);
                 usleep(80 * 1000);
                 ok = coordinate_click(x, y, w, h);

@@ -152,7 +152,7 @@ bool ax_point_attr(AXUIElementRef el, CFStringRef attr, CGPoint* pt) {
     CFTypeRef v = nullptr;
     if (!el || AXUIElementCopyAttributeValue(el, attr, &v) != kAXErrorSuccess || !v) return false;
     bool ok = false;
-    if (CFGetTypeID(v) == AXValueGetTypeID()) ok = AXValueGetValue((AXValueRef)v, kAXValueCGPointType, (void*)pt);
+    if (CFGetTypeID(v) == AXValueGetTypeID()) ok = AXValueGetValue((AXValueRef)v, (AXValueType)kAXValueCGPointType, (void*)pt);
     CFRelease(v);
     return ok;
 }
@@ -161,7 +161,7 @@ bool ax_size_attr(AXUIElementRef el, CFStringRef attr, CGSize* sz) {
     CFTypeRef v = nullptr;
     if (!el || AXUIElementCopyAttributeValue(el, attr, &v) != kAXErrorSuccess || !v) return false;
     bool ok = false;
-    if (CFGetTypeID(v) == AXValueGetTypeID()) ok = AXValueGetValue((AXValueRef)v, kAXValueCGSizeType, (void*)sz);
+    if (CFGetTypeID(v) == AXValueGetTypeID()) ok = AXValueGetValue((AXValueRef)v, (AXValueType)kAXValueCGSizeType, (void*)sz);
     CFRelease(v);
     return ok;
 }
