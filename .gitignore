@@ -12,3 +12,4 @@ CMakeUserPresets.json
 config.json
 models/
 push.sh
+.claude/
