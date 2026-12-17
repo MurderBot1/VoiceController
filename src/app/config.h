@@ -1,4 +1,5 @@
 #pragma once
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -9,7 +10,8 @@ struct Config {
     bool setup_completed = false;
 
     // push-to-talk
-    std::string ptt_button = "xbutton1";  // xbutton1 | xbutton2 | both
+    std::string ptt_button = "xbutton1";  // xbutton1 | xbutton2 | both (legacy; kept in sync on save for older builds)
+    std::string ptt_bindings = "mouse:x1";  // "a|b" of Binding strings, see platform/hotkey.h
     bool suppress_default_action = true;
     int min_hold_ms = 200;
 
@@ -49,10 +51,16 @@ struct Config {
     bool debug_save_audio = false;
     std::string theme = "system";  // system / light / dark
 
+    // Maps a legacy push_to_talk.button value (xbutton1/xbutton2/both) to a ptt_bindings string.
+    static std::string migrate_ptt_button(const std::string& legacy_button);
+
     static Config load();
     bool save() const;
     static std::string default_base_url(const std::string& provider);
     static std::string default_model(const std::string& provider);
 };
+
+// Tests: redirect config.json to a scratch path (empty path restores <app_dir>/config.json).
+void set_config_path_for_tests(const std::filesystem::path& p);
 
 }  // namespace vc

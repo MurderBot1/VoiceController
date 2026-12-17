@@ -7,7 +7,44 @@
 namespace vc {
 using nlohmann::json;
 
-static std::filesystem::path config_path() { return app_dir() / "config.json"; }
+static std::filesystem::path& config_path_override() {
+    static std::filesystem::path p;
+    return p;
+}
+
+void set_config_path_for_tests(const std::filesystem::path& p) { config_path_override() = p; }
+
+static std::filesystem::path config_path() {
+    const auto& over = config_path_override();
+    return over.empty() ? app_dir() / "config.json" : over;
+}
+
+std::string Config::migrate_ptt_button(const std::string& legacy_button) {
+    std::string v = to_lower(trim(legacy_button));
+    if (v == "xbutton2") return "mouse:x2";
+    if (v == "both") return "mouse:x1|mouse:x2";
+    return "mouse:x1";  // xbutton1 and anything unknown
+}
+
+// Best-effort legacy button ("xbutton1" | "xbutton2" | "both") for a binding list, so older builds still work.
+static std::string legacy_button_for(const std::string& bindings) {
+    bool x1 = false, x2 = false, other = false;
+    size_t start = 0;
+    while (start <= bindings.size()) {
+        size_t p = bindings.find('|', start);
+        std::string part = to_lower(trim(bindings.substr(start, p == std::string::npos ? std::string::npos : p - start)));
+        if (!part.empty()) {
+            if (part == "mouse:x1") x1 = true;
+            else if (part == "mouse:x2") x2 = true;
+            else other = true;
+        }
+        if (p == std::string::npos) break;
+        start = p + 1;
+    }
+    if (!other && x1 && x2) return "both";
+    if (!other && x2) return "xbutton2";
+    return "xbutton1";
+}
 
 std::string Config::default_base_url(const std::string& p) {
     if (p == "ollama") return "http://localhost:11434";
@@ -46,6 +83,11 @@ Config Config::load() {
     if (j.contains("push_to_talk")) {
         auto& p = j["push_to_talk"];
         get(p, "button", c.ptt_button);
+        if (p.contains("bindings") && p["bindings"].is_string()) {
+            get(p, "bindings", c.ptt_bindings);
+        } else if (p.contains("button")) {
+            c.ptt_bindings = Config::migrate_ptt_button(c.ptt_button);
+        }
         get(p, "suppress_default_action", c.suppress_default_action);
         get(p, "min_hold_ms", c.min_hold_ms);
     }
@@ -99,8 +141,8 @@ Config Config::load() {
 bool Config::save() const {
     json j;
     j["setup_completed"] = setup_completed;
-    j["push_to_talk"] = {{"button", ptt_button}, {"suppress_default_action", suppress_default_action},
-                         {"min_hold_ms", min_hold_ms}};
+    j["push_to_talk"] = {{"button", legacy_button_for(ptt_bindings)}, {"bindings", ptt_bindings},
+                         {"suppress_default_action", suppress_default_action}, {"min_hold_ms", min_hold_ms}};
     j["overlay"] = {{"corner", corner}, {"monitor", hud_monitor}, {"auto_hide_seconds", auto_hide_seconds}, {"opacity", opacity}};
     j["hardware"] = {{"backend_override", backend_override}, {"last_backend", last_backend},
                      {"failed_backends", failed_backends}, {"failed_backends_app_version", failed_backends_app_version},
