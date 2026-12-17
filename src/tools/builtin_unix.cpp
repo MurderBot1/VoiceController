@@ -1,0 +1,32 @@
+// register_builtin_tools() for the full macOS/Linux app (links vc_unix_platform). It lives in the platform module
+// (cmake/modules/tools.cmake) and provides the same symbols as tools/builtin_portable.cpp; the link line puts
+// vc_unix_platform before vc_portable_core, so this object is selected instead of builtin_portable.o. The portable
+// console target (voicecontroller_cli) does not link vc_unix_platform and keeps using builtin_portable.cpp.
+//
+// The Windows build globs src/*.cpp recursively, so this file compiles (empty) there; the guard keeps it out of the
+// Windows link. (Requested: exclude src/tools/builtin_unix.cpp from VC_SOURCES in CMakeLists.txt.)
+#ifndef _WIN32
+#include "posix/tools_unix_common.h"
+#include "tools/builtin.h"
+#include "tools/portable_tools.h"
+
+namespace vc::tools {
+namespace {
+void register_full_unix_tools(Registry& r) {
+    uniximpl::register_unix_common_tools(r);
+    uniximpl::register_unix_app_tools(r);
+    uniximpl::register_unix_system_tools(r);
+    uniximpl::register_unix_input_tools(r);
+    // Browser tools are registered by the browser-unix agent (A12) once merged.
+}
+}  // namespace
+
+void register_portable_builtin_tools(Registry& r) {
+    register_full_unix_tools(r);
+    register_skill_tools(r);
+    register_create_tool(r);
+}
+
+void register_builtin_tools(Registry& r) { register_portable_builtin_tools(r); }
+}  // namespace vc::tools
+#endif  // !_WIN32
