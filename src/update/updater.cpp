@@ -6,18 +6,15 @@
 
 #include "net/hash.h"
 #include "net/http.h"
+#include "platform/update_assets.h"
 #include "util.h"
 
 namespace vc::updater {
 using nlohmann::json;
 namespace fs = std::filesystem;
 
-std::string parse_sha256_file(const std::string& text) {
-    std::string t = trim(text);
-    size_t i = 0;
-    while (i < t.size() && isxdigit((unsigned char)t[i])) ++i;
-    return i == 64 ? to_lower(t.substr(0, 64)) : std::string();
-}
+// Windows: the updater parses the release for the host OS/arch (VoiceController.exe) and swaps the installed exe.
+// macOS/Linux live in src/posix/self_update_unix.cpp; both share asset selection in platform/update_assets.cpp.
 
 UpdateInfo parse_release(const std::string& body, const std::string& current) {
     UpdateInfo u;
@@ -27,18 +24,15 @@ UpdateInfo parse_release(const std::string& body, const std::string& current) {
     if (u.tag.empty()) return u;
     u.version = u.tag[0] == 'v' ? u.tag.substr(1) : u.tag;
     u.notes = j.value("body", "");
-    if (j.contains("assets"))
-        for (auto& a : j["assets"]) {
-            std::string name = a.value("name", "");
-            std::string url = a.value("browser_download_url", "");
-            if (name == "VoiceController.exe") {
-                u.exe_url = url;
-                std::string d = a.value("digest", "");
-                if (d.rfind("sha256:", 0) == 0) u.digest = to_lower(d.substr(7));
-            } else if (name == "VoiceController.exe.sha256") {
-                u.sha_url = url;
-            }
-        }
+    AssetPick pick = pick_asset(body, TargetOs::Windows, host_arch());
+    if (pick.found) {
+        u.asset_name = pick.name;
+        u.asset_url = pick.url;
+        u.exe_url = pick.url;
+        u.sha_url = pick.sha_url;
+        u.digest = pick.digest;
+        u.sha256 = pick.sha256;
+    }
     u.available = !u.exe_url.empty() && compare_versions(u.version, current) > 0;
     return u;
 }
@@ -56,13 +50,14 @@ bool check_latest(const std::string& current, bool beta, UpdateInfo* out, std::s
     if (beta) {
         json arr = json::parse(body, nullptr, false);
         if (!arr.is_array() || arr.empty()) { if (err) *err = "no releases found"; return false; }
+        const std::string want = asset_name_for(TargetOs::Windows, host_arch());
         body.clear();
         for (auto& rel : arr) {
             if (rel.value("draft", false)) continue;
-            bool has_exe = false;
+            bool has_asset = false;
             if (rel.contains("assets"))
-                for (auto& a : rel["assets"]) if (a.value("name", "") == "VoiceController.exe") has_exe = true;
-            if (has_exe) { body = rel.dump(); break; }
+                for (auto& a : rel["assets"]) if (a.is_object() && a.value("name", "") == want) has_asset = true;
+            if (has_asset) { body = rel.dump(); break; }
         }
         if (body.empty()) { if (err) *err = "no application release found"; return false; }
     }
@@ -121,6 +116,19 @@ bool apply_staged(const fs::path& cur, const fs::path& staged, std::string* err)
         if (err) *err = "could not install the new version (rolled back), error " + std::to_string(e);
         return false;
     }
+    return true;
+}
+
+bool restart_after_update(std::string* err) {
+    std::wstring cmd = L"\"" + install_exe_path().wstring() + L"\" --post-update";
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        if (err) *err = "could not restart the updated program, error " + std::to_string(GetLastError());
+        return false;
+    }
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
     return true;
 }
 
