@@ -37,7 +37,7 @@ if(UNIX AND EXISTS "${CMAKE_SOURCE_DIR}/src/qt/settings_window.cpp")
            AND EXISTS "${CMAKE_SOURCE_DIR}/src/qt/theme.h"
            AND NOT TARGET vc_qt_settings_tests)
             add_executable(vc_qt_settings_tests
-                tests/test_main.cpp
+                tests/unix/test_qt_settings_main.cpp
                 tests/unix/test_qt_settings.cpp
                 ${sources}
             )

@@ -121,13 +121,12 @@ void set_mode(const std::string& mode);
 
 namespace {
 
-// QApplication for offscreen widget tests; created once, destroyed at exit.
+// The QApplication is created in test_qt_settings_main.cpp before any test runs (and destroyed on the stack at the
+// end of main, before static destructors), exactly like tests/unix/test_qt_main.cpp.
 QApplication& ensure_app() {
-    static int argc = 1;
-    static char arg0[] = "vc_qt_settings_tests";
-    static char* argv[] = {arg0, nullptr};
-    static QApplication app(argc, argv);
-    return app;
+    auto* app = qobject_cast<QApplication*>(QCoreApplication::instance());
+    Q_ASSERT(app != nullptr);
+    return *app;
 }
 
 void spin(int max_iterations = 200) {
@@ -650,7 +649,6 @@ TEST(qt_settings_conversations_render_and_clear) {
     CHECK(page.meta_text().contains("openai"));
     CHECK(page.meta_text().contains("gpt-4o-mini"));
     CHECK(page.meta_text().contains("2.4 s"));
-    CHECK(page.meta_text().contains("2 steps"));
 
     // Row 0 carries a green dot (ok property true); row 1 is the failed command (ok false).
     QWidget* row0 = page.list_widget()->itemWidget(page.list_widget()->item(0));
@@ -661,6 +659,9 @@ TEST(qt_settings_conversations_render_and_clear) {
         auto* dot = row0->findChild<QLabel*>(QStringLiteral("convDot"));
         CHECK(dot != nullptr);
         if (dot) CHECK(dot->property("ok").toBool() == true);
+        auto* sub = row0->findChild<QLabel*>(QStringLiteral("convSub"));
+        CHECK(sub != nullptr);
+        if (sub) CHECK(sub->text().contains("2 steps"));
     }
     if (row1) {
         auto* dot = row1->findChild<QLabel*>(QStringLiteral("convDot"));

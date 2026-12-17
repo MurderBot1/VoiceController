@@ -7,5 +7,6 @@ int main() {
         c.fn();
     }
     std::printf(vctest::failures() ? "%d check(s) FAILED\n" : "all tests passed\n", vctest::failures());
+    std::fflush(stdout);
     return vctest::failures() ? 1 : 0;
 }

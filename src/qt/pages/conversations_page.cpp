@@ -100,10 +100,17 @@ void ConversationsPage::apply_theme() {
 }
 
 void ConversationsPage::reload() {
+    std::string head_before;
+    if (!convs_.empty())
+        head_before = std::to_string(convs_.front().timestamp) + "|" + convs_.front().transcript;
     convs_ = history::load();
     std::reverse(convs_.begin(), convs_.end());  // newest first
-    if (sel_ >= static_cast<int>(convs_.size())) sel_ = -1;
-    if (sel_ < 0 && !convs_.empty()) sel_ = 0;
+    std::string head_after;
+    if (!convs_.empty()) head_after = std::to_string(convs_.front().timestamp) + "|" + convs_.front().transcript;
+    if (convs_.empty())
+        sel_ = -1;
+    else if (head_after != head_before || sel_ < 0 || sel_ >= static_cast<int>(convs_.size()))
+        sel_ = 0;  // first load, or a newer conversation arrived: show it
     rebuild_rows();
     loading_ = true;
     list_->setCurrentRow(sel_);

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <chrono>
 #include <functional>
+#include <mutex>
 #include <thread>
 
 #include "agent/providers/model_manager.h"
@@ -75,6 +76,37 @@ QComboBox* make_combo(QWidget* parent) {
     auto* c = new QComboBox(parent);
     c->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     return c;
+}
+
+// Detached worker threads (Ollama model list, connection test, model download) post results with
+// QMetaObject::invokeMethod. Posting must never race with QCoreApplication being destroyed (app quit while a request
+// is in flight, or a test process exiting). A qAddPostRoutine callback runs inside ~QCoreApplication: it marks the
+// gate closed under the same mutex workers use to post, so no event is posted to a dying application.
+struct WorkerGate {
+    std::mutex mu;
+    bool closing = false;
+
+    bool post_if_open(QCoreApplication* app, const std::function<void(QCoreApplication*)>& post) {
+        if (!app) return false;
+        std::lock_guard<std::mutex> lk(mu);
+        if (closing) return false;
+        post(app);
+        return true;
+    }
+
+    void close() {
+        std::lock_guard<std::mutex> lk(mu);
+        closing = true;
+    }
+};
+
+WorkerGate& worker_gate() {
+    static WorkerGate* gate = [] {
+        auto* g = new WorkerGate;  // intentionally leaked: must outlive ~QCoreApplication's post routine
+        qAddPostRoutine([] { worker_gate().close(); });
+        return g;
+    }();
+    return *gate;
 }
 
 }  // namespace
@@ -470,21 +502,23 @@ void GeneralPage::refresh_local_models() {
     const std::string url = base_url_->text().trimmed().toStdString();
     auto life = life_;
     GeneralPage* self = this;
-    std::thread([life, self, url] {
+    WorkerGate* gate = &worker_gate();
+    QCoreApplication* app = QCoreApplication::instance();
+    std::thread([life, self, url, gate, app] {
         std::vector<ollama_mgr::LocalModel> models;
         const bool ok = ollama_mgr::list_installed(url, &models, nullptr);
         std::vector<std::string> names;
         names.reserve(models.size());
         for (const auto& m : models) names.push_back(m.name);
-        QCoreApplication* app = QCoreApplication::instance();
-        if (!app) return;
-        QMetaObject::invokeMethod(
-            app,
-            [life, self, ok, names] {
-                if (!life->alive.load()) return;
-                self->on_local_models(ok, names);
-            },
-            Qt::QueuedConnection);
+        gate->post_if_open(app, [life, self, ok, names](QCoreApplication* ctx) {
+            QMetaObject::invokeMethod(
+                ctx,
+                [life, self, ok, names] {
+                    if (!life->alive.load()) return;
+                    self->on_local_models(ok, names);
+                },
+                Qt::QueuedConnection);
+        });
     }).detach();
 }
 
@@ -509,7 +543,9 @@ void GeneralPage::test_connection() {
     test_btn_->setEnabled(false);
     auto life = life_;
     GeneralPage* self = this;
-    std::thread([life, self, p, url, model, key] {
+    WorkerGate* gate = &worker_gate();
+    QCoreApplication* app = QCoreApplication::instance();
+    std::thread([life, self, p, url, model, key, gate, app] {
         agent::TestResult r;
         try {
             auto prov = agent::make_provider(p, url, model, key);
@@ -521,15 +557,15 @@ void GeneralPage::test_connection() {
             r.ok = false;
             r.message = "The connection test failed.";
         }
-        QCoreApplication* app = QCoreApplication::instance();
-        if (!app) return;
-        QMetaObject::invokeMethod(
-            app,
-            [life, self, r] {
-                if (!life->alive.load()) return;
-                self->on_test_result(r.ok, r.message, r.models);
-            },
-            Qt::QueuedConnection);
+        gate->post_if_open(app, [life, self, r](QCoreApplication* ctx) {
+            QMetaObject::invokeMethod(
+                ctx,
+                [life, self, r] {
+                    if (!life->alive.load()) return;
+                    self->on_test_result(r.ok, r.message, r.models);
+                },
+                Qt::QueuedConnection);
+        });
     }).detach();
 }
 
@@ -591,17 +627,19 @@ void GeneralPage::start_download(bool confirmed) {
     const std::string url = base_url_->text().trimmed().toStdString();
     auto life = life_;
     GeneralPage* self = this;
-    std::thread([life, self, url, tag, cancel] {
-        QCoreApplication* app = QCoreApplication::instance();
-        auto post = [life, self, app](std::function<void(GeneralPage&)> fn) {
-            if (!app) return;
-            QMetaObject::invokeMethod(
-                app,
-                [life, self, fn] {
-                    if (!life->alive.load()) return;
-                    fn(*self);
-                },
-                Qt::QueuedConnection);
+    WorkerGate* gate = &worker_gate();
+    QCoreApplication* app = QCoreApplication::instance();
+    std::thread([life, self, url, tag, cancel, gate, app] {
+        auto post = [life, self, gate, app](std::function<void(GeneralPage&)> fn) {
+            gate->post_if_open(app, [life, self, fn = std::move(fn)](QCoreApplication* ctx) {
+                QMetaObject::invokeMethod(
+                    ctx,
+                    [life, self, fn] {
+                        if (!life->alive.load()) return;
+                        fn(*self);
+                    },
+                    Qt::QueuedConnection);
+            });
         };
         std::string err;
         auto say = [cancel, &post](const std::string& s) {
