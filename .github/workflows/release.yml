@@ -28,6 +28,10 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
+      # The portable targets are excluded from the default Windows build but ctest runs them: build them too.
+      - name: Build portable test target
+        run: cmake --build build --config Release --parallel --target vc_portable_tests voicecontroller_cli
+
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
 
