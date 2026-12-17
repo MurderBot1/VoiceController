@@ -118,7 +118,9 @@ echo "Using qmake: $QMAKE"
   --icon-file "$ROOT_DIR/packaging/icons/voicecontroller-256.png" \
   --plugin qt
 
-# linuxdeploy may generate its own AppRun; always install ours so QT_PLUGIN_PATH/LD_LIBRARY_PATH are right.
+# linuxdeploy may generate AppRun as a symlink into usr/bin; remove it first so cp never writes through the symlink
+# (which would overwrite the real executable with this script), then install ours for the right env vars.
+rm -f "$APP_DIR/AppRun"
 cp "$ROOT_DIR/packaging/linux/AppRun" "$APP_DIR/AppRun"
 chmod +x "$APP_DIR/AppRun"
 
