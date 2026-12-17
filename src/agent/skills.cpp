@@ -34,7 +34,30 @@ std::vector<Skill> defaults() {
         "Afterwards confirm the skill's name in one short sentence.";
     s.enabled = true;
     s.builtin = true;
-    return {s};
+
+    Skill t;
+    t.id = "create_tool";
+    t.name = "Create tool";
+    t.description = "Lets you give the assistant new abilities by voice, e.g. \"make a tool that...\".";
+    t.instructions =
+        "When the user asks for a new ability that no existing tool provides, design a plugin tool and call create_tool "
+        "with ONE argument, manifest: the manifest as JSON text. Tools are JSON manifests. Choose a snake_case name "
+        "(2-40 chars, a-z 0-9 _), write a precise description of what it does and when to use it, and declare parameters "
+        "(types string, integer, number or boolean only; at most 10). Prefer solutions that work on every OS. Either "
+        "run.type=\"script\" with language python, node or pwsh (arguments arrive as a JSON object on stdin and as "
+        "VC_ARG_<NAME> environment variables; print the result), or run.type=\"command\" with an argv array per OS under "
+        "windows, macos and linux. Never use a shell or chain commands; {{param}} placeholders fill a single argv element. "
+        "The tool is saved with tier \"confirm\" and the user must approve its creation, so keep it minimal and safe. "
+        "Compact example: {\"name\":\"open_folder\",\"description\":\"Open a folder in the file manager.\","
+        "\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Folder path\"}},"
+        "\"required\":[\"path\"]},\"run\":{\"type\":\"command\",\"command\":{\"windows\":[\"explorer\",\"{{path}}\"],"
+        "\"macos\":[\"open\",\"{{path}}\"],\"linux\":[\"xdg-open\",\"{{path}}\"]},\"timeout_ms\":15000}}. "
+        "A script run looks like \"run\":{\"type\":\"script\",\"script\":{\"language\":\"python\",\"source\":\"import sys,json;"
+        "a=json.load(sys.stdin);print(a['x'])\"}}. If create_tool reports an error, fix the manifest and retry. "
+        "Afterwards confirm the tool's name in one short sentence.";
+    t.enabled = true;
+    t.builtin = true;
+    return {s, t};
 }
 
 static std::vector<Skill> load_unlocked() {

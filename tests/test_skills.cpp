@@ -28,12 +28,14 @@ struct TempSkills {
 };
 }  // namespace
 
-TEST(skills_start_with_only_create_skill) {
+TEST(skills_start_with_only_the_builtin_skills) {
     TempSkills t;
     auto all = skills::load();
-    CHECK(all.size() == 1);
+    CHECK(all.size() == 2);
     CHECK(all[0].id == "create_skill" && all[0].name == "Create skill" && all[0].builtin && all[0].enabled);
-    CHECK(skills::is_enabled("create_skill"));
+    CHECK(all[1].id == "create_tool" && all[1].name == "Create tool" && all[1].builtin && all[1].enabled);
+    CHECK(all[1].instructions.size() < 2500);
+    CHECK(skills::is_enabled("create_skill") && skills::is_enabled("create_tool"));
 }
 
 TEST(skills_upsert_remove_and_persist) {
@@ -45,16 +47,17 @@ TEST(skills_upsert_remove_and_persist) {
     std::string err;
     CHECK(skills::upsert(s, &err));
     auto all = skills::load();
-    CHECK(all.size() == 2 && all[1].id == "morning_routine" && !all[1].builtin);
+    CHECK(all.size() == 3 && all[2].id == "morning_routine" && !all[2].builtin);
 
     s.instructions = "Updated.";
     CHECK(skills::upsert(s, &err));  // same name -> update, not duplicate
     all = skills::load();
-    CHECK(all.size() == 2 && all[1].instructions == "Updated.");
+    CHECK(all.size() == 3 && all[2].instructions == "Updated.");
 
     CHECK(skills::remove("morning_routine", &err));
-    CHECK(skills::load().size() == 1);
-    CHECK(!skills::remove("create_skill", &err));  // built-ins cannot be deleted
+    CHECK(skills::load().size() == 2);
+    CHECK(!skills::remove("create_skill", &err));
+    CHECK(!skills::remove("create_tool", &err));  // built-ins cannot be deleted
     CHECK(!skills::remove("nope", &err));
 }
 
@@ -68,6 +71,8 @@ TEST(skills_validation_and_builtin_protection) {
     s.instructions = "ok";
     s.name = "Create skill";  // collides with the built-in
     CHECK(!skills::upsert(s, &err));
+    s.name = "Create tool";
+    CHECK(!skills::upsert(s, &err));
     s.name = "!!!";
     CHECK(!skills::upsert(s, &err));  // no letters/numbers
     s.name = "Valid";
@@ -80,7 +85,11 @@ TEST(skills_enable_flag_survives_reload_and_builtin_text_is_current) {
     CHECK(skills::set_enabled("create_skill", false));
     CHECK(!skills::is_enabled("create_skill"));
     auto all = skills::load();
-    CHECK(all.size() == 1 && !all[0].enabled && all[0].instructions == skills::defaults()[0].instructions);
+    CHECK(all.size() == 2 && !all[0].enabled && all[1].enabled && all[0].instructions == skills::defaults()[0].instructions);
+    CHECK(skills::prompt_section(all).find("Create tool") != std::string::npos);
+    CHECK(skills::set_enabled("create_tool", false));
+    all = skills::load();
+    CHECK(!all[1].enabled && all[1].instructions == skills::defaults()[1].instructions);
     CHECK(skills::prompt_section(all).empty());  // disabled skills add nothing to the prompt
 }
 
@@ -112,7 +121,7 @@ TEST(create_skill_tool_creates_and_is_gated_by_its_skill) {
     if (!tool) return;
     auto r = tool->run({{"name", "Greeter"}, {"description", "When greeted."}, {"instructions", "Say hello back."}});
     CHECK(r.find("Created skill 'Greeter'") == 0);
-    CHECK(skills::load().size() == 2);
+    CHECK(skills::load().size() == 3);
     CHECK(tool->run({{"name", "Create skill"}, {"description", "d"}, {"instructions", "i"}}).find("Error") == 0);
 
     skills::set_enabled("create_skill", false);
