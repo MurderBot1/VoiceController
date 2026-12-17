@@ -6,6 +6,12 @@
 
 #include "util.h"
 
+#ifdef _WIN32
+#define vc_localtime(t, tm) localtime_s(tm, t)
+#else
+#define vc_localtime(t, tm) localtime_r(t, tm)
+#endif
+
 namespace vc::history {
 using nlohmann::json;
 namespace fs = std::filesystem;
@@ -13,7 +19,7 @@ namespace fs = std::filesystem;
 namespace {
 std::mutex g_mu;
 fs::path g_override;
-fs::path storage_path() { return g_override.empty() ? app_dir() / L"conversations.json" : g_override; }
+fs::path storage_path() { return g_override.empty() ? app_dir() / "conversations.json" : g_override; }
 
 std::string cut(const std::string& s, size_t n) { return s.size() <= n ? s : s.substr(0, n) + "..."; }
 
@@ -77,15 +83,15 @@ void clear() {
 std::string format_time(long long ts, long long now) {
     std::time_t t = (std::time_t)ts, n = (std::time_t)now;
     std::tm tm{}, nm{};
-    localtime_s(&tm, &t);
-    localtime_s(&nm, &n);
+    vc_localtime(&t, &tm);
+    vc_localtime(&n, &nm);
     char buf[48];
     if (tm.tm_year == nm.tm_year && tm.tm_yday == nm.tm_yday) {
         std::strftime(buf, sizeof(buf), "Today %H:%M", &tm);
     } else {
         std::time_t y = n - 24 * 3600;
         std::tm ym{};
-        localtime_s(&ym, &y);
+        vc_localtime(&y, &ym);
         if (tm.tm_year == ym.tm_year && tm.tm_yday == ym.tm_yday) std::strftime(buf, sizeof(buf), "Yesterday %H:%M", &tm);
         else std::strftime(buf, sizeof(buf), "%b %d, %H:%M", &tm);
     }

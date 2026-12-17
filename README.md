@@ -24,5 +24,11 @@ Download `VoiceController.exe` from the [latest release](../../releases/latest) 
 ```
 See [IMPL.MD](IMPL.MD) for the design and what was built.
 
+## macOS and Linux (early, CLI only)
+The agent core (providers, tool loop, skills, history, config, HTTP, secrets) builds on macOS and Linux as
+`voicecontroller_cli`, a console app: `--ask "<text>"`, `--tool list|<name> [json]`, `--detect`, `--version`.
+There is no push-to-talk, speech, or HUD there yet. Build with `cmake -S . -B build && cmake --build build` (needs libcurl dev
+headers) and run `build/vc_portable_tests`. See [docs/PORTING.md](docs/PORTING.md) for status and the plan.
+
 ## License
 TBD

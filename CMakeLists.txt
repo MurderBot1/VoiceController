@@ -14,17 +14,22 @@ include(FetchContent)
 FetchContent_Declare(nlohmann_json
     URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz)
 FetchContent_MakeAvailable(nlohmann_json)
+if(WIN32)
 # sherpa-onnx C API (headers + import lib only). The DLLs are NOT bundled: the exe delay-loads them from a
 # runtime "pack" that is downloaded on first run (CPU / CUDA / DirectML), keeping the release a single exe.
 set(SHERPA_VERSION "2.0.4")
 FetchContent_Declare(sherpa
     URL https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_VERSION}/sherpa-onnx-v${SHERPA_VERSION}-win-x64-shared-MT-Release.tar.bz2)
 FetchContent_MakeAvailable(sherpa)
+endif()
 
 configure_file(src/version.h.in ${CMAKE_BINARY_DIR}/generated/version.h @ONLY)
 
+if(WIN32)
 file(GLOB_RECURSE VC_SOURCES CONFIGURE_DEPENDS src/*.cpp)
 list(FILTER VC_SOURCES EXCLUDE REGEX "src/main\\.cpp$")
+# macOS/Linux-only and portable-front-end files never belong to the Windows app (see the portable build below).
+list(FILTER VC_SOURCES EXCLUDE REGEX "src/portable/|src/main_cli\\.cpp$|src/tools/(portable_tools|builtin_portable)\\.cpp$")
 
 # Everything except main.cpp lives in a library so tests can link it.
 add_library(vc_core STATIC ${VC_SOURCES})
@@ -44,9 +49,70 @@ target_link_libraries(VoiceController PRIVATE vc_core)
 if(MSVC)
     target_link_options(VoiceController PRIVATE /MANIFEST:NO)
 endif()
+endif()
 
 enable_testing()
+if(WIN32)
 file(GLOB VC_TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
 add_executable(vc_tests ${VC_TEST_SOURCES})
 target_link_libraries(vc_tests PRIVATE vc_core)
 add_test(NAME vc_tests COMMAND vc_tests)
+endif()
+
+# ---------------------------------------------------------------------------------------------------------------
+# Portable core: the platform-independent part (agent, providers, tools registry, config, HTTP, hashing, secrets)
+# plus the console app. Default build on macOS/Linux; on Windows an extra target (not part of "all"):
+#   cmake --build build --config Release --target voicecontroller_cli vc_portable_tests
+# ---------------------------------------------------------------------------------------------------------------
+set(VC_PORTABLE_SOURCES
+    src/util.cpp
+    src/agent/history.cpp src/agent/runner.cpp src/agent/skills.cpp
+    src/agent/providers/convert.cpp src/agent/providers/providers.cpp src/agent/providers/model_manager.cpp
+    src/app/config.cpp src/app/secrets_file.cpp
+    src/hw/backend_select.cpp
+    src/net/sha256_portable.cpp
+    src/tools/registry.cpp src/tools/skills_tool.cpp src/tools/create_tool.cpp src/tools/portable_tools.cpp src/tools/builtin_portable.cpp)
+file(GLOB VC_PORTABLE_PLATFORM CONFIGURE_DEPENDS src/platform/*.cpp)   # process.cpp, sysinfo.cpp, ...
+list(APPEND VC_PORTABLE_SOURCES ${VC_PORTABLE_PLATFORM})
+if(EXISTS ${CMAKE_SOURCE_DIR}/src/tools/plugins.cpp)
+    list(APPEND VC_PORTABLE_SOURCES src/tools/plugins.cpp)
+endif()
+if(WIN32)
+    list(APPEND VC_PORTABLE_SOURCES src/net/http.cpp src/net/hash.cpp src/app/secrets.cpp)
+else()
+    list(APPEND VC_PORTABLE_SOURCES src/portable/http_curl.cpp src/portable/hash_posix.cpp src/portable/secrets_posix.cpp)
+endif()
+
+set(VC_PORTABLE_EXCLUDE "")
+if(WIN32)
+    set(VC_PORTABLE_EXCLUDE EXCLUDE_FROM_ALL)
+endif()
+add_library(vc_portable_core STATIC ${VC_PORTABLE_EXCLUDE} ${VC_PORTABLE_SOURCES})
+target_include_directories(vc_portable_core PUBLIC src ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(vc_portable_core PUBLIC nlohmann_json::nlohmann_json)
+if(WIN32)
+    target_compile_definitions(vc_portable_core PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+    target_link_libraries(vc_portable_core PUBLIC user32 shell32 ole32 advapi32 winhttp bcrypt)
+    if(MSVC)
+        target_compile_options(vc_portable_core PUBLIC /W4 /permissive- /utf-8 /Zc:__cplusplus /wd4996)
+    endif()
+else()
+    find_package(CURL REQUIRED)
+    find_package(Threads REQUIRED)
+    target_link_libraries(vc_portable_core PUBLIC CURL::libcurl Threads::Threads)
+    target_compile_options(vc_portable_core PUBLIC -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
+endif()
+
+add_executable(voicecontroller_cli ${VC_PORTABLE_EXCLUDE} src/main_cli.cpp)
+target_link_libraries(voicecontroller_cli PRIVATE vc_portable_core)
+
+# Portable tests: everything that does not need Windows-only code, plus tests/portable/*.cpp.
+set(VC_PORTABLE_TEST_SOURCES
+    tests/test_main.cpp tests/test_agent.cpp tests/test_history.cpp tests/test_skills.cpp tests/test_util.cpp
+    tests/test_process.cpp tests/test_plugins.cpp tests/test_create_tool.cpp)
+file(GLOB VC_PORTABLE_NEW_TESTS CONFIGURE_DEPENDS tests/portable/*.cpp)
+list(APPEND VC_PORTABLE_TEST_SOURCES ${VC_PORTABLE_NEW_TESTS})
+add_executable(vc_portable_tests ${VC_PORTABLE_EXCLUDE} ${VC_PORTABLE_TEST_SOURCES})
+target_link_libraries(vc_portable_tests PRIVATE vc_portable_core)
+target_include_directories(vc_portable_tests PRIVATE tests)
+add_test(NAME vc_portable_tests COMMAND vc_portable_tests)

@@ -100,8 +100,8 @@ TEST(delete_tool_only_removes_plugin_tools) {
     CHECK(c && d && d->tier == tools::Tier::Confirm);
     if (!c || !d) return;
     CHECK(c->run({{"manifest", good_manifest("temp_tool")}}).find("Created") == 0);
-    CHECK(d->run({{"name", "set_volume"}}).find("Error") == 0);
-    CHECK(reg.find("set_volume") != nullptr);
+    CHECK(d->run({{"name", "create_skill"}}).find("Error") == 0);
+    CHECK(reg.find("create_skill") != nullptr);
     CHECK(d->run({{"name", "does_not_exist"}}).find("Error") == 0);
     CHECK(d->run({{"name", "temp_tool"}}).find("Deleted") == 0);
     CHECK(reg.find("temp_tool") == nullptr);

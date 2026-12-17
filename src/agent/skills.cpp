@@ -14,7 +14,7 @@ namespace {
 std::mutex g_mu;
 fs::path g_override;
 
-fs::path storage_path() { return g_override.empty() ? app_dir() / L"skills.json" : g_override; }
+fs::path storage_path() { return g_override.empty() ? app_dir() / "skills.json" : g_override; }
 
 bool valid_text(const std::string& s, size_t max) { return !trim(s).empty() && s.size() <= max; }
 }  // namespace
