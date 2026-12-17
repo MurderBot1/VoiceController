@@ -25,8 +25,9 @@ if(UNIX AND EXISTS "${CMAKE_SOURCE_DIR}/src/qt/settings_window.cpp")
             return()
         endif()
 
-        # Add the Settings window to A09's app target (defined by qt.cmake).
-        if(TARGET voicecontroller)
+        # Add the Settings window to A09's app target (defined by qt.cmake), unless qt.cmake already listed these
+        # sources (it does when settings_window.cpp is present, so voicecontroller_offscreen_tests gets them too).
+        if(TARGET voicecontroller AND NOT _vc_qt_settings_in_qt)
             target_sources(voicecontroller PRIVATE ${sources})
         endif()
 

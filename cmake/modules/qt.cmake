@@ -31,10 +31,20 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/posix/single_instance_unix.cpp")
     list(APPEND _vc_qt_defs VC_HAVE_SINGLE_INSTANCE)
 endif()
 
-# A10 owns src/qt/settings_window.cpp; until it lands compile the stub with the same header.
+# A10 owns src/qt/settings_window.cpp; until it lands compile the stub with the same header. Once it is present, also
+# compile A10's binding capture + Settings pages in both the app and the offscreen test target (settings_window.cpp
+# calls into them). qt_settings.cmake adds the same list to the app target and keeps vc_qt_settings_tests separate.
+set(_vc_qt_settings_in_qt OFF)
 set(_vc_qt_settings_sources src/qt/settings_window.h src/qt/settings_window_stub.cpp)
 if(EXISTS "${CMAKE_SOURCE_DIR}/src/qt/settings_window.cpp")
-    set(_vc_qt_settings_sources src/qt/settings_window.h src/qt/settings_window.cpp)
+    set(_vc_qt_settings_in_qt ON)
+    set(_vc_qt_settings_sources
+        src/qt/settings_window.h src/qt/settings_window.cpp
+        src/qt/binding_capture.h src/qt/binding_capture.cpp
+        src/qt/pages/page_style.h
+        src/qt/pages/general_page.h src/qt/pages/general_page.cpp
+        src/qt/pages/skills_page.h src/qt/pages/skills_page.cpp
+        src/qt/pages/conversations_page.h src/qt/pages/conversations_page.cpp)
 endif()
 
 set(_vc_qt_sources
