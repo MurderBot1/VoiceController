@@ -104,7 +104,7 @@ else()
     find_package(CURL REQUIRED)
     find_package(Threads REQUIRED)
     target_link_libraries(vc_portable_core PUBLIC CURL::libcurl Threads::Threads)
-    target_compile_options(vc_portable_core PUBLIC -Wall -Wextra -Wno-unused-parameter)
+    target_compile_options(vc_portable_core PUBLIC -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 endif()
 
 add_executable(voicecontroller_cli ${VC_PORTABLE_EXCLUDE} src/main_cli.cpp)
