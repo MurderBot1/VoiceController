@@ -72,6 +72,13 @@ TEST(hud_layout_metrics_and_overflow) {
     CHECK(hud.card_count() == 7);
     CHECK(!hud.has_card(17));
     for (int id = 12; id < 17; ++id) hud.remove_card(id);
+    // Dismissing the newest cards brings the two previously hidden older conversations (10, 11) back into view.
+    CHECK(hud.visible_count() == 2);
+    CHECK(hud.hidden_count() == 0);
+    CHECK(!hud.card_rect(10).isNull());
+    CHECK(!hud.card_rect(11).isNull());
+    hud.remove_card(10);
+    hud.remove_card(11);
     CHECK(hud.visible_count() == 0);
     CHECK(hud.hidden_count() == 0);
 }
