@@ -37,6 +37,16 @@ bool extract_archive(const std::filesystem::path& archive, const std::filesystem
                      const std::vector<std::string>& patterns, int strip, const std::atomic<bool>* cancel,
                      std::string* err);
 
+// --- Pure helpers for the macOS/Linux runtime packs (implemented in src/posix/provision_unix.cpp; unit tested) ---
+// os: "osx" | "linux"; arch: "arm64" | "x64" | "aarch64". Returns the sherpa-onnx release asset file name, or ""
+// when no runtime pack exists for that backend/platform (DirectML is Windows-only; CUDA has no macOS/aarch64 pack;
+// CoreML is provided by the macOS CPU pack, whose onnxruntime build includes the CoreML execution provider).
+std::string select_pack_asset(Backend b, const std::string& os, const std::string& arch);
+// Full download URL for select_pack_asset ("" when unavailable).
+std::string select_pack_url(Backend b, const std::string& os, const std::string& arch);
+// True when `dir` has the `.installed` marker and the runtime libraries for `os` (Linux .so, macOS .dylib).
+bool pack_complete(const std::filesystem::path& dir, const std::string& os);
+
 struct EnsureResult {
     bool ok = false;                       // CPU runtime + both models are present
     std::string error;
