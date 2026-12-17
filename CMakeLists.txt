@@ -30,6 +30,8 @@ file(GLOB_RECURSE VC_SOURCES CONFIGURE_DEPENDS src/*.cpp)
 list(FILTER VC_SOURCES EXCLUDE REGEX "src/main\\.cpp$")
 # macOS/Linux-only and portable-front-end files never belong to the Windows app (see the portable build below).
 list(FILTER VC_SOURCES EXCLUDE REGEX "src/portable/|src/main_cli\\.cpp$|src/tools/(portable_tools|builtin_portable)\\.cpp$")
+# macOS/Linux-only code lives in these directories and is never part of the Windows build
+list(FILTER VC_SOURCES EXCLUDE REGEX "src/(qt|mac|linux|posix)/")
 
 # Everything except main.cpp lives in a library so tests can link it.
 add_library(vc_core STATIC ${VC_SOURCES})
@@ -116,3 +118,23 @@ add_executable(vc_portable_tests ${VC_PORTABLE_EXCLUDE} ${VC_PORTABLE_TEST_SOURC
 target_link_libraries(vc_portable_tests PRIVATE vc_portable_core)
 target_include_directories(vc_portable_tests PRIVATE tests)
 add_test(NAME vc_portable_tests COMMAND vc_portable_tests)
+
+# ---- macOS / Linux platform modules ---------------------------------------------------------------------------
+# Each file cmake/modules/*.cmake is included here (non-Windows only). A module appends its sources to VC_UNIX_SOURCES,
+# libraries to VC_UNIX_LIBS and may define extra targets (e.g. the Qt app). This lets many people add platform code without
+# editing this file. See docs/XPLAT_ARCHITECTURE.md.
+if(NOT WIN32)
+    set(VC_UNIX_SOURCES "")
+    set(VC_UNIX_LIBS "")
+    set(VC_UNIX_DEFS "")
+    file(GLOB VC_UNIX_MODULES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/cmake/modules/*.cmake)
+    foreach(m ${VC_UNIX_MODULES})
+        include(${m})
+    endforeach()
+    if(VC_UNIX_SOURCES)
+        add_library(vc_unix_platform STATIC ${VC_UNIX_SOURCES})
+        target_include_directories(vc_unix_platform PUBLIC src ${CMAKE_BINARY_DIR}/generated)
+        target_compile_definitions(vc_unix_platform PUBLIC ${VC_UNIX_DEFS})
+        target_link_libraries(vc_unix_platform PUBLIC vc_portable_core ${VC_UNIX_LIBS})
+    endif()
+endif()
