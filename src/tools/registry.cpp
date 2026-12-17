@@ -23,6 +23,13 @@ size_t Registry::size() const {
     return tools_.size();
 }
 
+std::vector<ToolInfo> Registry::list() const {
+    std::lock_guard<std::mutex> lk(*mu_);
+    std::vector<ToolInfo> out;
+    for (auto& t : tools_) out.push_back({t->name, t->description, t->source, t->parameters, t->tier, !t->available || t->available()});
+    return out;
+}
+
 std::vector<agent::ToolSpec> Registry::specs() const {
     std::vector<agent::ToolSpec> out;
     std::lock_guard<std::mutex> lk(*mu_);

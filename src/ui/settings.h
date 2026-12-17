@@ -27,6 +27,8 @@ public:
     static bool is_open();
     static HWND handle();  // for IsDialogMessage (Tab / Esc handling) in the main loop; null if closed
     static void notify_history_changed();  // a command finished: refresh the Conversations page if it is showing
+    // The app registers this so Reload / Delete in the Tools view also refresh the running assistant's tool registry.
+    static void set_tools_changed_handler(std::function<void()> fn);
 };
 
 }  // namespace vc

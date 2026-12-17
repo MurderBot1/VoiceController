@@ -16,6 +16,10 @@
 #include "agent/skills.h"
 #include "agent/types.h"
 #include "app/secrets.h"
+#include "tools/builtin.h"
+#include "tools/plugins.h"
+#include "tools/registry.h"
+#include <shellapi.h>
 #include "platform/binding_util.h"
 #include "platform/hotkey.h"
 #include "ui/theme.h"
@@ -35,6 +39,7 @@ enum : int {
     ID_BIND_ADD = 150, ID_BIND_RESET, ID_CHIP0 = 152,  // ID_CHIP0 + index (0..2)
     ID_SAVE = 160,
     ID_SK_NEW = 200, ID_SK_NAME, ID_SK_DESC, ID_SK_INSTR, ID_SK_SAVE, ID_SK_DELETE,
+    ID_SKMODE_SKILLS = 207, ID_SKMODE_TOOLS,
     ID_CV_TEXT = 210, ID_CV_CLEAR,
     ID_ROW0 = 300,   // skill list rows: ID_ROW0 + visible index
     ID_CROW0 = 500,  // conversation list rows
@@ -126,6 +131,13 @@ private:
     void delete_skill();
     void on_row_click(int id);
     void set_skill_status(const std::wstring& t, bool ok) { sk_status_ = t; sk_status_ok_ = ok; inval(sk_status_rc_); }
+    // tools view (second mode of the Skills page)
+    void set_sk_mode(int mode);
+    void load_tools();
+    void select_tool(int index);
+    void draw_tool_row(const DRAWITEMSTRUCT& di);
+    void tools_action(int id);
+    int row_total() const { return sk_mode_ ? (int)tools_.size() : (int)skills_.size(); }
     // conversations page
     void build_conversations(int LX, int total_w);
     void reload_convs();
@@ -171,6 +183,10 @@ private:
     std::vector<skills::Skill> skills_;
     std::vector<int> row_ids_;
     int sel_skill_ = -1, scroll_ = 0;
+    int sk_mode_ = 0, sel_tool_ = -1;  // 0 = skills, 1 = tools
+    std::vector<tools::ToolInfo> tools_;
+    std::vector<nlohmann::json> manifests_;
+    size_t sk_card_left_ = 0, sk_card_right_ = 0, sk_lbl_[3] = {0, 0, 0}, sk_tip_ = 0;
     bool new_mode_ = false;
     std::wstring sk_status_;
     bool sk_status_ok_ = true;
@@ -339,7 +355,8 @@ void Window::show_page(int p) {
         ShowWindow(GetDlgItem(hwnd_, ID_DLCANCEL), busy ? SW_SHOW : SW_HIDE);
         ShowWindow(GetDlgItem(hwnd_, ID_DOWNLOAD), busy ? SW_HIDE : SW_SHOW);
     } else if (p == 1) {
-        reload_skills();
+        if (sk_mode_) { load_tools(); rebuild_rows(); select_tool(tools_.empty() ? -1 : std::clamp(sel_tool_, 0, (int)tools_.size() - 1)); }
+        else reload_skills();
     } else {
         reload_convs();
     }
@@ -445,19 +462,27 @@ void Window::build_skills(int LX, int RX, int CW, int PAD) {
     const int IW = CW - 2 * PAD;
     // ---- left: skill list
     cards_.push_back({R(LX, 96, CW, 570), L"Your skills", 1});
+    sk_card_left_ = cards_.size() - 1;
+    add_button(ID_SKMODE_SKILLS, BtnKind::Segment, L"Skills", W_ - 28 - 2 * 96 - 6, 24, 96, 32, Surface::Bg);
+    add_button(ID_SKMODE_TOOLS, BtnKind::Segment, L"Tools", W_ - 28 - 96, 24, 96, 32, Surface::Bg);
+    items_[ID_SKMODE_SKILLS].info.selected = true;
     sk_list_rc_ = R(LX + PAD, 96 + 54, IW, kRowsVisible * kRowPitch);
     add_button(ID_SK_NEW, BtnKind::Primary, L"+  New skill", LX + PAD, 96 + 570 - PAD - 38, IW, 38);
 
     // ---- right: details
     cards_.push_back({R(RX, 96, CW, 570), L"Skill details", 1});
+    sk_card_right_ = cards_.size() - 1;
     int ry = 96 + 54;
     add_label(L"Name", RX + PAD, ry, IW, 16);
+    sk_lbl_[0] = labels_.size() - 1;
     add_edit(ID_SK_NAME, "", RX + PAD, ry + 20, IW);
     ry += 66;
     add_label(L"When it applies (one sentence)", RX + PAD, ry, IW, 16);
+    sk_lbl_[1] = labels_.size() - 1;
     add_edit(ID_SK_DESC, "", RX + PAD, ry + 20, IW);
     ry += 66;
     add_label(L"Instructions for the assistant", RX + PAD, ry, IW, 16);
+    sk_lbl_[2] = labels_.size() - 1;
     add_edit(ID_SK_INSTR, "", RX + PAD, ry + 20, IW, 196, false, true);
     ry += 20 + 196 + 10;
     sk_status_rc_ = R(RX + PAD, ry, IW, 34);
@@ -465,6 +490,7 @@ void Window::build_skills(int LX, int RX, int CW, int PAD) {
     add_button(ID_SK_SAVE, BtnKind::Primary, L"Save skill", RX + PAD + IW - 130, 96 + 570 - PAD - 38, 130, 38);
     add_label(L"Tip: say \"create a skill that...\" and the assistant writes one for you (while Create skill is switched on).", RX + PAD,
               96 + 570 - PAD - 38 - 50, IW, 36, Style::Small, true);
+    sk_tip_ = labels_.size() - 1;
 }
 
 // ------------------------------------------------------------------------------------------ binding control
@@ -662,7 +688,7 @@ void Window::draw_all() {
     std::wstring title = (first_ && page_ == 0) ? L"Welcome to VoiceController" : kTitles[page_];
     std::wstring sub = page_ == 0 ? (first_ ? L"Let's get you set up. You can change all of this later from the tray icon."
                                             : L"Choose your AI, voice and controls.")
-                     : page_ == 1 ? L"Teach the assistant reusable behaviours. Enabled skills are applied to every request."
+                     : page_ == 1 ? (sk_mode_ ? L"Everything the assistant can do: built-in tools plus the plugin tools you or the assistant created." : L"Teach the assistant reusable behaviours. Enabled skills are applied to every request.")
                                   : L"Your recent voice commands and what the assistant did with them.";
     cv_.text(title, RF(title_rc_), Style::Title, col(p.text), Align::Left, true);
     cv_.text(sub, RF(subtitle_rc_), Style::Subtitle, col(p.sub), Align::Left, true);
@@ -724,11 +750,11 @@ void Window::draw_all() {
         cv_.text(first_ ? L"Your choices are saved when you finish setup." : L"Changes are applied when you click Save.", RF(hint_rc_), Style::Small,
                  col(p.sub), Align::Left, true);
     } else if (page_ == 1) {
-        if (skills_.empty()) cv_.text(L"No skills yet.", RF(sk_list_rc_), Style::Body, col(p.sub), Align::Left, false, false);
+        if (row_total() == 0) cv_.text(sk_mode_ ? L"No tools found." : L"No skills yet.", RF(sk_list_rc_), Style::Body, col(p.sub), Align::Left, false, false);
         if (!sk_status_.empty()) cv_.text(sk_status_, RF(sk_status_rc_), Style::Small, col(sk_status_ok_ ? p.ok : p.danger), Align::Left, false, true);
-        if ((int)skills_.size() > kRowsVisible) {
+        if (row_total() > kRowsVisible) {
             char buf[64];
-            snprintf(buf, sizeof(buf), "%d-%d of %d  (scroll for more)", scroll_ + 1, std::min((int)skills_.size(), scroll_ + kRowsVisible), (int)skills_.size());
+            snprintf(buf, sizeof(buf), "%d-%d of %d  (scroll for more)", scroll_ + 1, std::min(row_total(), scroll_ + kRowsVisible), row_total());
             cv_.text(widen(buf), D2D1::RectF((float)sk_list_rc_.left, (float)sk_list_rc_.bottom - 2 * s, (float)sk_list_rc_.right, (float)sk_list_rc_.bottom + 18 * s),
                      Style::Small, col(p.sub), Align::Left, false, false);
         }
@@ -744,7 +770,7 @@ void Window::draw_all() {
         if (!conv_meta_.empty()) cv_.text(conv_meta_, RF(conv_meta_rc_), Style::Small, col(conv_failed_ ? p.danger : p.sub), Align::Left, true);
         cv_.text(L"Stored only on this PC. The last 200 conversations are kept.", RF(hint_rc_), Style::Small, col(p.sub), Align::Left, true);
     }
-    if (page_ == 1) cv_.text(L"Skills are saved with the Save skill button.", RF(hint_rc_), Style::Small, col(p.sub), Align::Left, true);
+    if (page_ == 1) cv_.text(sk_mode_ ? L"This list is read-only. Plugin tools can be deleted here." : L"Skills are saved with the Save skill button.", RF(hint_rc_), Style::Small, col(p.sub), Align::Left, true);
 }
 
 void Window::paint() {
@@ -768,6 +794,7 @@ void Window::paint() {
 }
 
 void Window::draw_skill_row(const DRAWITEMSTRUCT& di) {
+    if (sk_mode_) { draw_tool_row(di); return; }
     const Palette& p = palette();
     int idx = scroll_ + ((int)di.CtlID - ID_ROW0);
     if (idx < 0 || idx >= (int)skills_.size()) return;
@@ -1090,7 +1117,7 @@ void Window::do_save() {
 // ------------------------------------------------------------------------------------------ skills page
 void Window::reload_skills(const std::string& select_id) {
     skills_ = skills::load();
-    scroll_ = std::clamp(scroll_, 0, std::max(0, (int)skills_.size() - kRowsVisible));
+    scroll_ = std::clamp(scroll_, 0, std::max(0, row_total() - kRowsVisible));
     int sel = -1;
     if (!select_id.empty()) {
         for (size_t i = 0; i < skills_.size(); ++i) if (skills_[i].id == select_id) sel = (int)i;
@@ -1112,7 +1139,7 @@ void Window::rebuild_rows() {
         items_.erase(id);
     }
     row_ids_.clear();
-    int n = std::min(kRowsVisible, (int)skills_.size() - scroll_);
+    int n = std::min(kRowsVisible, row_total() - scroll_);
     for (int i = 0; i < n; ++i) {
         int id = ID_ROW0 + i;
         HWND b = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | (page_ == 1 ? WS_VISIBLE : 0) | WS_TABSTOP | BS_OWNERDRAW, S(LX_ + 20),
@@ -1192,6 +1219,11 @@ void Window::delete_skill() {
 }
 
 void Window::on_row_click(int id) {
+    if (sk_mode_) {
+        int ti = scroll_ + (id - ID_ROW0);
+        if (ti >= 0 && ti < (int)tools_.size()) select_tool(ti);
+        return;
+    }
     int idx = scroll_ + (id - ID_ROW0);
     if (idx < 0 || idx >= (int)skills_.size()) return;
     // A click on the switch (right edge of the row) toggles the skill; anywhere else selects it.
@@ -1315,6 +1347,185 @@ void Window::clear_history() {
     reload_convs();
 }
 
+// ------------------------------------------------------------------------------------------ tools view (Skills page, 2nd mode)
+std::function<void()> g_tools_changed;  // set by the app: reload plugin tools into the live registry
+
+void Window::set_sk_mode(int m) {
+    sk_mode_ = m;
+    items_[ID_SKMODE_SKILLS].info.selected = m == 0;
+    items_[ID_SKMODE_TOOLS].info.selected = m == 1;
+    InvalidateRect(GetDlgItem(hwnd_, ID_SKMODE_SKILLS), nullptr, FALSE);
+    InvalidateRect(GetDlgItem(hwnd_, ID_SKMODE_TOOLS), nullptr, FALSE);
+    scroll_ = 0;
+    if (m == 1) {
+        new_mode_ = false;
+        cards_[sk_card_left_].title = L"Tools";
+        cards_[sk_card_right_].title = L"Tool details";
+        labels_[sk_lbl_[0]].text = L"Name";
+        labels_[sk_lbl_[1]].text = L"What it does";
+        labels_[sk_lbl_[2]].text = L"Details";
+        labels_[sk_tip_].text = L"Tip: say \"create a tool that...\" and the assistant writes a plugin tool for you (needs the Create tool skill).";
+        set_caption(ID_SK_NEW, L"Open tools folder");
+        set_caption(ID_SK_SAVE, L"Reload plugins");
+        set_caption(ID_SK_DELETE, L"Delete tool");
+        load_tools();
+        rebuild_rows();
+        select_tool(tools_.empty() ? -1 : std::clamp(sel_tool_, 0, (int)tools_.size() - 1));
+    } else {
+        cards_[sk_card_left_].title = L"Your skills";
+        cards_[sk_card_right_].title = L"Skill details";
+        labels_[sk_lbl_[0]].text = L"Name";
+        labels_[sk_lbl_[1]].text = L"When it applies (one sentence)";
+        labels_[sk_lbl_[2]].text = L"Instructions for the assistant";
+        labels_[sk_tip_].text = L"Tip: say \"create a skill that...\" and the assistant writes one for you (while Create skill is switched on).";
+        set_caption(ID_SK_NEW, L"+  New skill");
+        set_caption(ID_SK_SAVE, L"Save skill");
+        set_caption(ID_SK_DELETE, L"Delete");
+        EnableWindow(GetDlgItem(hwnd_, ID_SK_NEW), TRUE);
+        reload_skills();
+    }
+    RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+void Window::load_tools() {
+    // A private registry gives the full, current tool list (built-ins + plugin manifests) without touching the live one.
+    tools::Registry reg;
+    tools::register_builtin_tools(reg);
+    plugins::load_into(reg);
+    tools_ = reg.list();
+    manifests_ = plugins::list_manifests();
+    std::stable_sort(tools_.begin(), tools_.end(), [](const tools::ToolInfo& a, const tools::ToolInfo& b) {
+        if (a.source != b.source) return a.source == "builtin";  // built-ins first, then plugins
+        return false;
+    });
+}
+
+static std::string tier_text(tools::Tier t) {
+    switch (t) {
+    case tools::Tier::Safe: return "safe (runs immediately)";
+    case tools::Tier::Moderate: return "moderate (runs immediately and shows on the HUD)";
+    default: return "confirm (asks you to Allow before every call)";
+    }
+}
+
+static std::string describe_tool(const tools::ToolInfo& t, const std::vector<nlohmann::json>& manifests) {
+    std::string s = "Parameters\r\n";
+    const auto& props = t.parameters.contains("properties") ? t.parameters["properties"] : nlohmann::json::object();
+    std::vector<std::string> required;
+    if (t.parameters.contains("required") && t.parameters["required"].is_array())
+        for (auto& r : t.parameters["required"]) if (r.is_string()) required.push_back(r.get<std::string>());
+    if (!props.is_object() || props.empty()) s += "  (none)\r\n";
+    else
+        for (auto it = props.begin(); it != props.end(); ++it) {
+            bool req = std::find(required.begin(), required.end(), it.key()) != required.end();
+            s += "  " + it.key() + " (" + it.value().value("type", "any") + (req ? ", required" : "") + ")";
+            std::string d = it.value().value("description", "");
+            if (!d.empty()) s += " - " + d;
+            s += "\r\n";
+        }
+    s += "\r\nSafety tier: " + tier_text(t.tier) + "\r\n";
+    if (!t.available) s += "Currently hidden from the assistant (its skill is switched off).\r\n";
+    if (t.source == "builtin") {
+        s += "\r\nSource: built-in (part of the app).\r\n";
+        return s;
+    }
+    s += "\r\nSource: plugin, file " + narrow((plugins::tools_dir() / (t.name + ".json")).wstring()) + "\r\n";
+    for (auto& m : manifests) {
+        if (m.value("name", "") != t.name || !m.contains("run")) continue;
+        const auto& run = m["run"];
+        s += "\r\nHow it runs (" + run.value("type", "?") + ")\r\n";
+        if (run.contains("command") && run["command"].is_object())
+            for (auto it = run["command"].begin(); it != run["command"].end(); ++it) s += "  " + it.key() + ": " + it.value().dump() + "\r\n";
+        if (run.contains("script") && run["script"].is_object()) {
+            s += "  language: " + run["script"].value("language", "?") + "\r\n";
+            std::string src = run["script"].value("source", "");
+            if (src.size() > 800) src = src.substr(0, 800) + "...";
+            std::string fixed;
+            for (char c : src) { if (c == '\n') fixed += "\r\n  "; else if (c != '\r') fixed += c; }
+            s += "  " + fixed + "\r\n";
+        }
+        break;
+    }
+    return s;
+}
+
+void Window::select_tool(int index) {
+    sel_tool_ = index;
+    bool valid = index >= 0 && index < (int)tools_.size();
+    const tools::ToolInfo* t = valid ? &tools_[index] : nullptr;
+    set_edit(ID_SK_NAME, t ? t->name : "");
+    set_edit(ID_SK_DESC, t ? t->description : "");
+    set_edit(ID_SK_INSTR, t ? describe_tool(*t, manifests_) : "");
+    for (int id : {ID_SK_NAME, ID_SK_DESC, ID_SK_INSTR}) {
+        SendMessageW(GetDlgItem(hwnd_, id), EM_SETREADONLY, TRUE, 0);
+        EnableWindow(GetDlgItem(hwnd_, id), t != nullptr);
+    }
+    EnableWindow(GetDlgItem(hwnd_, ID_SK_DELETE), t && t->source == "plugin");
+    EnableWindow(GetDlgItem(hwnd_, ID_SK_SAVE), TRUE);
+    EnableWindow(GetDlgItem(hwnd_, ID_SK_NEW), TRUE);
+    int builtin = 0, plugin = 0;
+    for (auto& x : tools_) (x.source == "builtin" ? builtin : plugin)++;
+    set_skill_status(widen(std::to_string(builtin) + " built-in and " + std::to_string(plugin) + " plugin tool(s). Read-only here: ask the assistant to create or delete plugin tools, or edit the JSON files."), true);
+    for (auto& [id, f] : frames_) if (f.page == 1) inval(f.r);
+    for (int id : row_ids_) InvalidateRect(GetDlgItem(hwnd_, id), nullptr, FALSE);
+}
+
+void Window::draw_tool_row(const DRAWITEMSTRUCT& di) {
+    const Palette& p = palette();
+    int idx = scroll_ + ((int)di.CtlID - ID_ROW0);
+    if (idx < 0 || idx >= (int)tools_.size()) return;
+    const auto& t = tools_[idx];
+    bool sel = idx == sel_tool_, hover = is_hovered(di.hwndItem);
+    RECT rc = di.rcItem;
+    float w = (float)(rc.right - rc.left), h = (float)(rc.bottom - rc.top), s = bcv_.s();
+    if (!bcv_.begin(di.hDC, rc)) return;
+    bcv_.clear(col(p.card));
+    D2D1_RECT_F r = D2D1::RectF(0, 0, w, h);
+    bcv_.fill_round(r, 10, col(sel || hover ? p.hover_fill : p.input_bg));
+    bcv_.stroke_round(r, 10, col(sel ? p.accent : p.input_border), sel ? 1.6f : 1.f);
+    float rx = w - 96 * s;  // right-hand column: tier + source
+    unsigned tier_col = t.tier == tools::Tier::Confirm ? p.danger : t.tier == tools::Tier::Moderate ? p.accent : p.ok;
+    const wchar_t* tier = t.tier == tools::Tier::Confirm ? L"confirm" : t.tier == tools::Tier::Moderate ? L"moderate" : L"safe";
+    bcv_.text(widen(t.name), D2D1::RectF(14 * s, 8 * s, rx - 8 * s, 28 * s), Style::Bold, col(t.available ? p.text : p.sub), Align::Left, true);
+    bcv_.text(widen(t.description), D2D1::RectF(14 * s, 29 * s, rx - 8 * s, h - 6 * s), Style::Small, col(p.sub), Align::Left, true);
+    bcv_.text(tier, D2D1::RectF(rx, 8 * s, w - 12 * s, 28 * s), Style::Small, col(tier_col), Align::Right, true);
+    bcv_.text(t.source == "builtin" ? L"built-in" : L"plugin", D2D1::RectF(rx, 29 * s, w - 12 * s, h - 6 * s), Style::Small, col(t.source == "builtin" ? p.sub : p.accent), Align::Right, true);
+    bcv_.end();
+}
+
+void Window::tools_action(int id) {
+    if (id == ID_SK_NEW) {  // "Open tools folder"
+        std::error_code ec;
+        std::filesystem::create_directories(plugins::tools_dir(), ec);
+        ShellExecuteW(nullptr, L"open", plugins::tools_dir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
+    if (id == ID_SK_SAVE) {  // "Reload plugins"
+        if (g_tools_changed) g_tools_changed();
+        std::string keep = sel_tool_ >= 0 && sel_tool_ < (int)tools_.size() ? tools_[sel_tool_].name : "";
+        load_tools();
+        rebuild_rows();
+        int pick = 0;
+        for (size_t i = 0; i < tools_.size(); ++i) if (tools_[i].name == keep) pick = (int)i;
+        select_tool(tools_.empty() ? -1 : pick);
+        set_skill_status(L"Plugin tools reloaded.", true);
+        return;
+    }
+    if (id == ID_SK_DELETE) {
+        if (sel_tool_ < 0 || sel_tool_ >= (int)tools_.size() || tools_[sel_tool_].source != "plugin") return;
+        std::wstring msg = L"Delete the plugin tool \"" + widen(tools_[sel_tool_].name) + L"\"?\nIts JSON file will be removed.";
+        if (MessageBoxW(hwnd_, msg.c_str(), L"VoiceController", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+        std::string err;
+        if (!plugins::remove_tool(tools_[sel_tool_].name, &err)) { set_skill_status(widen(err), false); return; }
+        if (g_tools_changed) g_tools_changed();
+        sel_tool_ = 0;
+        load_tools();
+        rebuild_rows();
+        select_tool(tools_.empty() ? -1 : 0);
+        set_skill_status(L"Tool deleted.", true);
+    }
+}
+
 void Window::on_command(int id, int code) {
     if (id == ID_BASEURL || id == ID_APIKEY || id == ID_MODEL || id == ID_SK_NAME || id == ID_SK_DESC || id == ID_SK_INSTR) {
         if (code == EN_SETFOCUS || code == EN_KILLFOCUS) inval(frames_[id].r);
@@ -1360,9 +1571,11 @@ void Window::on_command(int id, int code) {
     case ID_TEST: do_test(); break;
     case ID_DOWNLOAD: do_download(); break;
     case ID_DLCANCEL: if (dl_) dl_->cancel = true; break;
-    case ID_SK_NEW: begin_new_skill(); break;
-    case ID_SK_SAVE: save_skill(); break;
-    case ID_SK_DELETE: delete_skill(); break;
+    case ID_SKMODE_SKILLS: if (sk_mode_ != 0) set_sk_mode(0); break;
+    case ID_SKMODE_TOOLS: if (sk_mode_ != 1) set_sk_mode(1); break;
+    case ID_SK_NEW: if (sk_mode_) tools_action(id); else begin_new_skill(); break;
+    case ID_SK_SAVE: if (sk_mode_) tools_action(id); else save_skill(); break;
+    case ID_SK_DELETE: if (sk_mode_) tools_action(id); else delete_skill(); break;
     case ID_SAVE: do_save(); break;
     case IDCANCEL:
         if (capturing_) {
@@ -1396,9 +1609,9 @@ LRESULT CALLBACK Window::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 if (ns != self->conv_scroll_) { self->conv_scroll_ = ns; self->rebuild_crows(); self->select_conv(self->sel_conv_); }
                 return 0;
             }
-            if (self->page_ == 1 && (int)self->skills_.size() > kRowsVisible) {
+            if (self->page_ == 1 && self->row_total() > kRowsVisible) {
                 int dir = GET_WHEEL_DELTA_WPARAM(w) > 0 ? -1 : 1;
-                int ns = std::clamp(self->scroll_ + dir, 0, (int)self->skills_.size() - kRowsVisible);
+                int ns = std::clamp(self->scroll_ + dir, 0, self->row_total() - kRowsVisible);
                 if (ns != self->scroll_) { self->scroll_ = ns; self->rebuild_rows(); }
             }
             return 0;
@@ -1489,6 +1702,7 @@ void SettingsWindow::open(HINSTANCE inst, const Config& current, const HardwareI
 
 bool SettingsWindow::is_open() { return Window::instance != nullptr; }
 HWND SettingsWindow::handle() { return Window::instance ? Window::instance->hwnd() : nullptr; }
+void SettingsWindow::set_tools_changed_handler(std::function<void()> fn) { g_tools_changed = std::move(fn); }
 void SettingsWindow::notify_history_changed() {
     if (Window::instance) Window::instance->on_history_changed();
 }

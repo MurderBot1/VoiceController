@@ -7,6 +7,7 @@
 #include "core/services.h"
 #include "install/installer.h"
 #include "ui/confirm.h"
+#include "tools/plugins.h"
 #include "ui/settings.h"
 #include "ui/setup_progress.h"
 #include "ui/theme.h"
@@ -59,6 +60,7 @@ int App::run(HINSTANCE inst) {
     assistant_ = std::make_unique<core::Assistant>(*this, cfg_);
     overlay_.set_handlers([this](int id) { if (assistant_) assistant_->dismiss(id); },
                           [this](int id) { if (assistant_) assistant_->select(id); });
+    SettingsWindow::set_tools_changed_handler([this] { if (assistant_) plugins::load_into(assistant_->registry()); });
     assistant_->start();
     if (!install::is_dev_build() && cfg_.update_mode != "off") {
         SetTimer(hwnd_, kTimerUpdateFirst, 20 * 1000, nullptr);

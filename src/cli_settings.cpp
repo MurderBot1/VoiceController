@@ -12,6 +12,7 @@
 #include "app/config.h"
 #include "hw/gpu_detect.h"
 #include "ui/settings.h"
+#include "tools/plugins.h"
 #include "ui/theme.h"
 #include "util.h"
 
@@ -29,16 +30,25 @@ LRESULT CALLBACK host_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 int run_show_settings(int argc, wchar_t** argv) {
     Config cfg = Config::load();
-    bool first_run = false, skills_page = false, conv_page = false, demo = false;
+    bool tools_view = false, first_run = false, skills_page = false, conv_page = false, demo = false;
     for (int i = 2; i < argc; ++i) {
         std::wstring a = argv[i];
         if (a == L"light" || a == L"dark" || a == L"system") cfg.theme = narrow(a);
         if (a == L"first") first_run = true;
         if (a == L"skills") skills_page = true;
+        if (a == L"tools") { skills_page = true; tools_view = true; }
         if (a == L"conversations") conv_page = true;
         if (a == L"demo") demo = true;
     }
-    if (demo) {  // sample conversations in a temp file so the real history is untouched
+    if (demo) {
+        if (tools_view) {  // a sample plugin tool in a temp folder so the Tools view shows one
+            auto td = std::filesystem::temp_directory_path() / "vc_demo_tools";
+            std::error_code ec;
+            std::filesystem::remove_all(td, ec);
+            std::filesystem::create_directories(td, ec);
+            plugins::set_tools_dir_for_tests(td);
+            write_text_file(td / "host_name.json", R"({"name":"host_name","description":"Report this computer's host name.","parameters":{"type":"object","properties":{"style":{"type":"string","description":"short or full"}},"required":[]},"tier":"confirm","run":{"type":"command","command":{"windows":["hostname"],"macos":["hostname"],"linux":["hostname"]},"timeout_ms":5000}})");
+        }  // sample conversations in a temp file so the real history is untouched
         history::set_storage_path_for_tests(std::filesystem::temp_directory_path() / L"vc_demo_history.json");
         history::clear();
         long long now = (long long)std::time(nullptr);
@@ -60,6 +70,11 @@ int run_show_settings(int argc, wchar_t** argv) {
         // Switch to the Skills tab by clicking it (control id 97).
         HWND sw = SettingsWindow::handle();
         if (sw) SendMessageW(sw, WM_COMMAND, MAKEWPARAM(97, BN_CLICKED), (LPARAM)GetDlgItem(sw, 97));
+        if (sw && tools_view) SendMessageW(sw, WM_COMMAND, MAKEWPARAM(208, BN_CLICKED), (LPARAM)GetDlgItem(sw, 208));
+        if (sw && tools_view && demo) {  // scroll to the end of the list and select the last row (the plugin tool)
+            for (int i = 0; i < 40; ++i) SendMessageW(sw, WM_MOUSEWHEEL, MAKEWPARAM(0, (short)-120), 0);
+            for (int row = 5; row >= 0; --row) if (GetDlgItem(sw, 300 + row)) { SendMessageW(sw, WM_COMMAND, MAKEWPARAM(300 + row, BN_CLICKED), (LPARAM)GetDlgItem(sw, 300 + row)); break; }
+        }
     }
     if (conv_page) {
         HWND sw = SettingsWindow::handle();

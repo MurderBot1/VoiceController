@@ -30,6 +30,14 @@ struct Tool {
     std::string source = "builtin";
 };
 
+// Read-only description of a registered tool (for the Settings > Skills > Tools view).
+struct ToolInfo {
+    std::string name, description, source;  // source: "builtin" | "plugin"
+    json parameters;
+    Tier tier = Tier::Safe;
+    bool available = true;  // false while the tool's skill is switched off
+};
+
 class Registry {
 public:
     void add(Tool t);
@@ -38,6 +46,7 @@ public:
     size_t remove_source(const std::string& source);
     std::vector<agent::ToolSpec> specs() const;
     size_t size() const;
+    std::vector<ToolInfo> list() const;  // every tool (including currently unavailable ones), registration order
 private:
     // Thread-safe: conversations run on different threads and a plugin reload can happen while a tool is running.
     // Tools are heap-allocated and never freed while the registry lives (replaced/removed ones move to retired_), so a

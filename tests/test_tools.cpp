@@ -97,3 +97,16 @@ TEST(summarize_call_format) {
     CHECK(tools::summarize_call("set_volume", {{"level", 30}}) == "set_volume(level=30)");
     CHECK(tools::summarize_call("open_app", {{"name", "notepad"}}) == "open_app(name='notepad')");
 }
+
+TEST(registry_list_describes_every_tool) {
+    auto infos = reg().list();
+    CHECK(infos.size() == reg().size());
+    bool saw_confirm = false, saw_safe = false;
+    for (auto& i : infos) {
+        CHECK(!i.name.empty() && !i.description.empty() && i.source == "builtin");
+        CHECK(i.parameters.contains("properties"));
+        if (i.tier == tools::Tier::Confirm) saw_confirm = true;
+        if (i.tier == tools::Tier::Safe) saw_safe = true;
+    }
+    CHECK(saw_confirm && saw_safe);
+}
