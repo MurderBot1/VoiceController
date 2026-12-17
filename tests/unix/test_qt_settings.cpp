@@ -279,8 +279,10 @@ TEST(qt_settings_binding_capture_chips_and_threaded_capture) {
     CHECK(cap.warning_text().empty());
 
     // Remove down to zero -> falls back to the default binding (never empty).
-    while (!cap.bindings().empty()) cap.remove_binding(0);
+    while (cap.bindings().size() > 1) cap.remove_binding(0);
+    cap.remove_binding(0);
     CHECK(cap.serialized() == "mouse:x1");
+    CHECK(cap.chip_count() == 1);
 
     // Plain left/right mouse button warning from platform::binding_warning.
     cap.reset_to_default();
