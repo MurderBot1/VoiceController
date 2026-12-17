@@ -1,5 +1,7 @@
 #include "tools/registry.h"
 
+#include <algorithm>
+
 namespace vc::tools {
 
 void Registry::add(Tool t) {
@@ -40,6 +42,12 @@ std::string summarize_call(const std::string& name, const json& args) {
             s += it.key() + "=" + v;
         }
     return s + ")";
+}
+
+size_t Registry::remove_source(const std::string& source) {
+    size_t before = tools_.size();
+    tools_.erase(std::remove_if(tools_.begin(), tools_.end(), [&](const Tool& t) { return t.source == source; }), tools_.end());
+    return before - tools_.size();
 }
 
 }  // namespace vc::tools

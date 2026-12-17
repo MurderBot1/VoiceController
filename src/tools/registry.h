@@ -24,12 +24,16 @@ struct Tool {
     std::function<bool(const json& args)> auto_approve;
     // Optional: when set and returning false the tool is hidden from the model (e.g. its skill is switched off).
     std::function<bool()> available;
+    // "builtin" (compiled in) or "plugin" (loaded from a JSON manifest; replaced on reload).
+    std::string source = "builtin";
 };
 
 class Registry {
 public:
     void add(Tool t);
     const Tool* find(const std::string& name) const;
+    // Removes every tool whose `source` matches (used to reload plugin tools). Returns how many were removed.
+    size_t remove_source(const std::string& source);
     std::vector<agent::ToolSpec> specs() const;
     size_t size() const { return tools_.size(); }
 private:
