@@ -17,7 +17,7 @@ void register_full_unix_tools(Registry& r) {
     uniximpl::register_unix_app_tools(r);
     uniximpl::register_unix_system_tools(r);
     uniximpl::register_unix_input_tools(r);
-    // Browser tools are registered by the browser-unix agent (A12) once merged.
+    register_browser_tools_unix(r);
 }
 }  // namespace
 
