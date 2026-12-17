@@ -96,6 +96,7 @@ RunResult Agent::run(Provider& provider, const std::string& user_text, const Run
                 }
             }
             log("tool %s -> %s", summary.c_str(), truncate(tm.content, 200).c_str());
+            if (hooks.on_tool_result) hooks.on_tool_result(summary, tm.content);
             tm.content = truncate(tm.content, 4000);
             msgs.push_back(std::move(tm));
         }

@@ -1,12 +1,15 @@
 #include "ui/settings.h"
 
 #include <commctrl.h>
+#include <uxtheme.h>
 
 #include <algorithm>
+#include <ctime>
 #include <map>
 #include <memory>
 #include <thread>
 
+#include "agent/history.h"
 #include "agent/providers/model_manager.h"
 #include "agent/skills.h"
 #include "agent/types.h"
@@ -21,13 +24,15 @@ using namespace ui;
 
 enum : int {
     ID_TH_SYS = 90, ID_TH_LIGHT, ID_TH_DARK,
-    ID_TAB_GENERAL = 96, ID_TAB_SKILLS,
+    ID_NAV_SETTINGS = 96, ID_NAV_SKILLS, ID_NAV_CONV,
     ID_PROVIDER = 100, ID_BASEURL, ID_APIKEY, ID_MODEL, ID_MODELMENU, ID_TEST,
     ID_TIER = 120, ID_DOWNLOAD, ID_DLCANCEL,
     ID_PTT = 140, ID_CORNER, ID_BACKEND, ID_UPDATE, ID_TTS, ID_SUPPRESS, ID_AUTOSTART, ID_HUDMON,
     ID_SAVE = 160,
     ID_SK_NEW = 200, ID_SK_NAME, ID_SK_DESC, ID_SK_INSTR, ID_SK_SAVE, ID_SK_DELETE,
-    ID_ROW0 = 300,  // skill list rows: ID_ROW0 + visible index
+    ID_CV_TEXT = 210, ID_CV_CLEAR,
+    ID_ROW0 = 300,   // skill list rows: ID_ROW0 + visible index
+    ID_CROW0 = 500,  // conversation list rows
 };
 
 const char* kProviderIds[] = {"ollama", "openai", "anthropic", "gemini", "groq", "openrouter", "custom"};
@@ -36,12 +41,13 @@ const wchar_t* kProviderLabels[] = {L"Ollama  -  local, free, private", L"OpenAI
 constexpr int kProviderCount = 7;
 const char* kBackendValues[] = {"auto", "cuda", "directml", "cpu"};
 constexpr int kRowsVisible = 6, kRowH = 58, kRowPitch = 66;
+constexpr int kConvRows = 7, kConvH = 50, kConvPitch = 56;
 
 struct DlState { std::atomic<bool> cancel{false}; };
 struct Dropdown { std::vector<std::wstring> items; int sel = 0; };
 enum class Surface { Bg, Card };
 struct Item { BtnInfo info; Surface surface = Surface::Card; };
-struct Label { std::wstring text; RECT r; Style st; bool sub; int page; };
+struct Label { std::wstring text; RECT r; Style st; bool sub; int page; bool sidebar = false; };
 struct Card { RECT r; std::wstring title; int page; };
 struct Frame { RECT r; int page; };
 
@@ -77,6 +83,7 @@ private:
     void on_provider_changed(bool user);
     void set_theme(const std::string& m);
     void refresh_theme();
+    void theme_edits();
     int dd_sel(int id) const { return dropdowns_.at(id).sel; }
     void pick_dropdown(int id);
     int provider_index() const { return dd_sel(ID_PROVIDER); }
@@ -102,6 +109,16 @@ private:
     void delete_skill();
     void on_row_click(int id);
     void set_skill_status(const std::wstring& t, bool ok) { sk_status_ = t; sk_status_ok_ = ok; inval(sk_status_rc_); }
+    // conversations page
+    void build_conversations(int LX, int total_w);
+    void reload_convs();
+    void rebuild_crows();
+    void select_conv(int index);
+    void draw_conv_row(const DRAWITEMSTRUCT& di);
+    void clear_history();
+  public:
+    void on_history_changed() { if (page_ == 2) reload_convs(); }
+  private:
 
     HINSTANCE inst_;
     Config cfg_;
@@ -121,9 +138,10 @@ private:
     std::vector<Label> labels_;
     std::vector<Card> cards_;
     std::map<int, Frame> frames_;
-    std::vector<int> page_ids_[2];
+    std::vector<int> page_ids_[3];
     RECT hint_rc_{}, detected_rc_{}, test_rc_{}, dl_rc_{}, title_rc_{}, subtitle_rc_{}, sk_status_rc_{}, sk_list_rc_{};
-    int W_ = 980, H_ = 760, LX_ = 0, IW_ = 0;
+    static constexpr int SB = 190;  // sidebar width
+    int W_ = SB + 980, H_ = 760, LX_ = 0, IW_ = 0;
 
     std::vector<std::string> installed_;
     std::vector<std::string> models_;
@@ -139,6 +157,14 @@ private:
     bool new_mode_ = false;
     std::wstring sk_status_;
     bool sk_status_ok_ = true;
+
+    // conversations
+    std::vector<history::Entry> convs_;
+    std::vector<int> crow_ids_;
+    int sel_conv_ = -1, conv_scroll_ = 0;
+    std::wstring conv_meta_;
+    bool conv_failed_ = false;
+    RECT conv_list_rc_{}, conv_meta_rc_{};
 };
 
 Window* Window::instance = nullptr;
@@ -222,39 +248,72 @@ bool Window::create() {
 }
 
 void Window::build() {
-    const int M = 28, GAP = 24, CW = (W_ - 2 * M - GAP) / 2, PAD = 20;
-    const int LX = M, RX = M + CW + GAP;
+    const int M = 28, GAP = 24, PAD = 20;
+    const int CW = (980 - 2 * M - GAP) / 2;
+    const int LX = SB + M, RX = LX + CW + GAP;
     LX_ = LX;
     IW_ = CW - 2 * PAD;
 
-    // ---- header (global)
+    // ---- sidebar (global)
     build_page_ = -1;
-    title_rc_ = R(M, 20, 340, 34);
-    subtitle_rc_ = R(M, 56, 640, 20);
-    add_button(ID_TAB_GENERAL, BtnKind::Segment, L"General", 392, 24, 96, 32, Surface::Bg);
-    add_button(ID_TAB_SKILLS, BtnKind::Segment, L"Skills", 494, 24, 96, 32, Surface::Bg);
-    add_button(ID_TH_SYS, BtnKind::Segment, L"System", W_ - M - 3 * 74 - 12, 24, 74, 32, Surface::Bg);
-    add_button(ID_TH_LIGHT, BtnKind::Segment, L"Light", W_ - M - 2 * 74 - 6, 24, 74, 32, Surface::Bg);
-    add_button(ID_TH_DARK, BtnKind::Segment, L"Dark", W_ - M - 74, 24, 74, 32, Surface::Bg);
-    add_label(L"Theme", W_ - M - 3 * 74 - 12 - 66, 32, 56, 18);
-    items_[ID_TAB_GENERAL].info.selected = true;
+    title_rc_ = R(SB + M, 20, 640, 34);
+    subtitle_rc_ = R(SB + M, 56, 700, 20);
+    add_button(ID_NAV_SETTINGS, BtnKind::Nav, L"Settings", 16, 88, SB - 32, 42, Surface::Card);
+    add_button(ID_NAV_SKILLS, BtnKind::Nav, L"Skills", 16, 136, SB - 32, 42, Surface::Card);
+    add_button(ID_NAV_CONV, BtnKind::Nav, L"Conversations", 16, 184, SB - 32, 42, Surface::Card);
+    items_[ID_NAV_SETTINGS].info.icon = 0;
+    items_[ID_NAV_SKILLS].info.icon = 1;
+    items_[ID_NAV_CONV].info.icon = 2;
+    items_[ID_NAV_SETTINGS].info.selected = true;
+    {
+        int sw = (SB - 32 - 8) / 3;
+        add_button(ID_TH_SYS, BtnKind::Segment, L"Auto", 16, H_ - 74, sw, 30, Surface::Card);
+        add_button(ID_TH_LIGHT, BtnKind::Segment, L"Light", 16 + sw + 4, H_ - 74, sw, 30, Surface::Card);
+        add_button(ID_TH_DARK, BtnKind::Segment, L"Dark", 16 + 2 * (sw + 4), H_ - 74, sw, 30, Surface::Card);
+        add_label(L"Theme", 20, H_ - 100, 100, 16);
+        labels_.back().sidebar = true;
+    }
     items_[ID_TH_SYS].info.selected = theme_choice_ == "system";
     items_[ID_TH_LIGHT].info.selected = theme_choice_ == "light";
     items_[ID_TH_DARK].info.selected = theme_choice_ == "dark";
 
     build_page_ = 0;
     build_general(LX, RX, CW, PAD);
-    build_page_ = 1;
-    build_skills(LX, RX, CW, PAD);
-
-    // ---- footer (global)
-    build_page_ = -1;
-    hint_rc_ = R(M, H_ - 58, 560, 36);
+    // footer buttons belong to the Settings page only
+    hint_rc_ = R(SB + M, H_ - 58, 560, 36);
     add_button(ID_SAVE, BtnKind::Primary, first_ ? L"Finish setup" : L"Save", W_ - M - 140, H_ - 62, 140, 40, Surface::Bg);
     add_button(IDCANCEL, BtnKind::Secondary, L"Cancel", W_ - M - 140 - 12 - 110, H_ - 62, 110, 40, Surface::Bg);
+    build_page_ = 1;
+    build_skills(LX, RX, CW, PAD);
+    build_page_ = 2;
+    build_conversations(LX, 924);
+    build_page_ = -1;
 
+    theme_edits();
     show_page(0);
     on_provider_changed(false);
+}
+
+void Window::show_page(int p) {
+    page_ = p;
+    for (int pg = 0; pg < 3; ++pg)
+        for (int id : page_ids_[pg]) ShowWindow(GetDlgItem(hwnd_, id), pg == p ? SW_SHOW : SW_HIDE);
+    for (int id : row_ids_) ShowWindow(GetDlgItem(hwnd_, id), p == 1 ? SW_SHOW : SW_HIDE);
+    for (int id : crow_ids_) ShowWindow(GetDlgItem(hwnd_, id), p == 2 ? SW_SHOW : SW_HIDE);
+    if (p == 0) {
+        // keep the download/cancel pair consistent
+        bool busy = dl_ && !dl_->cancel.load() && dl_permille_ >= 0;
+        ShowWindow(GetDlgItem(hwnd_, ID_DLCANCEL), busy ? SW_SHOW : SW_HIDE);
+        ShowWindow(GetDlgItem(hwnd_, ID_DOWNLOAD), busy ? SW_HIDE : SW_SHOW);
+    } else if (p == 1) {
+        reload_skills();
+    } else {
+        reload_convs();
+    }
+    items_[ID_NAV_SETTINGS].info.selected = p == 0;
+    items_[ID_NAV_SKILLS].info.selected = p == 1;
+    items_[ID_NAV_CONV].info.selected = p == 2;
+    RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
 void Window::build_general(int LX, int RX, int CW, int PAD) {
@@ -358,33 +417,39 @@ void Window::build_skills(int LX, int RX, int CW, int PAD) {
               96 + 570 - PAD - 38 - 50, IW, 36, Style::Small, true);
 }
 
-void Window::show_page(int p) {
-    page_ = p;
-    for (int pg = 0; pg < 2; ++pg)
-        for (int id : page_ids_[pg]) ShowWindow(GetDlgItem(hwnd_, id), pg == p ? SW_SHOW : SW_HIDE);
-    for (int id : row_ids_) ShowWindow(GetDlgItem(hwnd_, id), p == 1 ? SW_SHOW : SW_HIDE);
-    if (p == 0) {
-        // keep the download/cancel pair consistent
-        bool busy = dl_ && !dl_->cancel.load() && dl_permille_ >= 0;
-        ShowWindow(GetDlgItem(hwnd_, ID_DLCANCEL), busy ? SW_SHOW : SW_HIDE);
-        ShowWindow(GetDlgItem(hwnd_, ID_DOWNLOAD), busy ? SW_HIDE : SW_SHOW);
-    } else {
-        reload_skills();
-    }
-    items_[ID_TAB_GENERAL].info.selected = p == 0;
-    items_[ID_TAB_SKILLS].info.selected = p == 1;
-    RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
-}
-
 // ------------------------------------------------------------------------------------------ painting
 void Window::draw_all() {
     const Palette& p = palette();
     cv_.clear(col(p.bg));
     float s = cv_.s();
+    RECT client;
+    GetClientRect(hwnd_, &client);
 
-    cv_.text(first_ ? L"Welcome to VoiceController" : L"VoiceController", RF(title_rc_), Style::Title, col(p.text), Align::Left, true);
-    std::wstring sub = first_ ? L"Let's get you set up. You can change all of this later from the tray icon."
-                              : L"Voice control for your PC   -   v" + widen(VC_VERSION_STRING);
+    // ---- sidebar
+    D2D1_RECT_F side = D2D1::RectF(0, 0, (float)S(SB), (float)client.bottom);
+    cv_.fill_round(side, 0, col(p.card));
+    cv_.line(side.right - 0.5f, 0, side.right - 0.5f, (float)client.bottom, col(p.border), 1.f);
+    cv_.fill_ellipse(36 * s, 40 * s, 15 * s, 15 * s, col(p.accent));
+    // mic glyph inside the brand dot: capsule, cradle, stem
+    cv_.fill_round(D2D1::RectF(32.8f * s, 31 * s, 39.2f * s, 42 * s), 3.2f, col(p.accent_text));
+    float lw2 = 1.4f * s;
+    cv_.line(30 * s, 39 * s, 30 * s, 41 * s, col(p.accent_text), lw2);
+    cv_.line(30 * s, 41 * s, 33 * s, 44 * s, col(p.accent_text), lw2);
+    cv_.line(33 * s, 44 * s, 39 * s, 44 * s, col(p.accent_text), lw2);
+    cv_.line(39 * s, 44 * s, 42 * s, 41 * s, col(p.accent_text), lw2);
+    cv_.line(42 * s, 41 * s, 42 * s, 39 * s, col(p.accent_text), lw2);
+    cv_.line(36 * s, 44 * s, 36 * s, 47 * s, col(p.accent_text), lw2);
+    cv_.text(L"VoiceController", D2D1::RectF(60 * s, 24 * s, (float)S(SB) - 8 * s, 44 * s), Style::Bold, col(p.text), Align::Left, true);
+    cv_.text(L"v" + widen(VC_VERSION_STRING), D2D1::RectF(60 * s, 43 * s, (float)S(SB) - 8 * s, 58 * s), Style::Small, col(p.sub), Align::Left, true);
+
+    // ---- page title
+    static const wchar_t* kTitles[] = {L"Settings", L"Skills", L"Conversations"};
+    std::wstring title = (first_ && page_ == 0) ? L"Welcome to VoiceController" : kTitles[page_];
+    std::wstring sub = page_ == 0 ? (first_ ? L"Let's get you set up. You can change all of this later from the tray icon."
+                                            : L"Choose your AI, voice and controls.")
+                     : page_ == 1 ? L"Teach the assistant reusable behaviours. Enabled skills are applied to every request."
+                                  : L"Your recent voice commands and what the assistant did with them.";
+    cv_.text(title, RF(title_rc_), Style::Title, col(p.text), Align::Left, true);
     cv_.text(sub, RF(subtitle_rc_), Style::Subtitle, col(p.sub), Align::Left, true);
 
     for (auto& c : cards_) {
@@ -395,9 +460,9 @@ void Window::draw_all() {
                  Style::H2, col(p.text), Align::Left, true);
     }
     for (auto& l : labels_) {
-        if (l.page >= 0 && l.page != page_) continue;
+        if (!l.sidebar && l.page >= 0 && l.page != page_) continue;
         bool wrap = l.st == Style::Small && (l.r.bottom - l.r.top) > S(20);
-        Align al = (l.text == L"Theme" || l.text.rfind(L"Detected:", 0) == 0) ? Align::Right : Align::Left;
+        Align al = l.text.rfind(L"Detected:", 0) == 0 ? Align::Right : Align::Left;
         cv_.text(l.text, RF(l.r), l.st, col(l.sub ? p.sub : p.text), al, !wrap, wrap);
     }
     HWND focus = GetFocus();
@@ -424,24 +489,30 @@ void Window::draw_all() {
         } else {
             cv_.text(dl_text_, RF(dl_rc_), Style::Small, col(p.sub), Align::Left, false, true);
         }
-    } else {
-        if (skills_.empty())
-            cv_.text(L"No skills yet.", RF(sk_list_rc_), Style::Body, col(p.sub), Align::Left, false, false);
-        if (!sk_status_.empty())
-            cv_.text(sk_status_, RF(sk_status_rc_), Style::Small, col(sk_status_ok_ ? p.ok : p.danger), Align::Left, false, true);
+        cv_.text(first_ ? L"Your choices are saved when you finish setup." : L"Changes are applied when you click Save.", RF(hint_rc_), Style::Small,
+                 col(p.sub), Align::Left, true);
+    } else if (page_ == 1) {
+        if (skills_.empty()) cv_.text(L"No skills yet.", RF(sk_list_rc_), Style::Body, col(p.sub), Align::Left, false, false);
+        if (!sk_status_.empty()) cv_.text(sk_status_, RF(sk_status_rc_), Style::Small, col(sk_status_ok_ ? p.ok : p.danger), Align::Left, false, true);
         if ((int)skills_.size() > kRowsVisible) {
             char buf[64];
             snprintf(buf, sizeof(buf), "%d-%d of %d  (scroll for more)", scroll_ + 1, std::min((int)skills_.size(), scroll_ + kRowsVisible), (int)skills_.size());
-            RECT r = sk_list_rc_;
-            r.top = r.bottom - S(0);
             cv_.text(widen(buf), D2D1::RectF((float)sk_list_rc_.left, (float)sk_list_rc_.bottom - 2 * s, (float)sk_list_rc_.right, (float)sk_list_rc_.bottom + 18 * s),
                      Style::Small, col(p.sub), Align::Left, false, false);
         }
+    } else {
+        if (convs_.empty())
+            cv_.text(L"No conversations yet.\nHold your push-to-talk button, speak a command and release.", RF(conv_list_rc_), Style::Body, col(p.sub), Align::Left, false, true);
+        else if ((int)convs_.size() > kConvRows) {
+            char buf[64];
+            snprintf(buf, sizeof(buf), "%d-%d of %d  (scroll for more)", conv_scroll_ + 1, std::min((int)convs_.size(), conv_scroll_ + kConvRows), (int)convs_.size());
+            cv_.text(widen(buf), D2D1::RectF((float)conv_list_rc_.left, (float)conv_list_rc_.bottom - 2 * s, (float)conv_list_rc_.right, (float)conv_list_rc_.bottom + 18 * s),
+                     Style::Small, col(p.sub), Align::Left, false, false);
+        }
+        if (!conv_meta_.empty()) cv_.text(conv_meta_, RF(conv_meta_rc_), Style::Small, col(conv_failed_ ? p.danger : p.sub), Align::Left, true);
+        cv_.text(L"Stored only on this PC. The last 200 conversations are kept.", RF(hint_rc_), Style::Small, col(p.sub), Align::Left, true);
     }
-    cv_.text(first_ ? L"Your choices are saved when you finish setup."
-                    : (page_ == 1 ? L"Skills are saved with the Save skill button; other settings when you click Save."
-                                  : L"Changes are applied when you click Save."),
-             RF(hint_rc_), Style::Small, col(p.sub), Align::Left, true);
+    if (page_ == 1) cv_.text(L"Skills are saved with the Save skill button.", RF(hint_rc_), Style::Small, col(p.sub), Align::Left, true);
 }
 
 void Window::paint() {
@@ -490,6 +561,7 @@ void Window::draw_skill_row(const DRAWITEMSTRUCT& di) {
 
 void Window::draw_item(const DRAWITEMSTRUCT& di) {
     int id = (int)di.CtlID;
+    if (id >= ID_CROW0) { draw_conv_row(di); return; }
     if (id >= ID_ROW0) { draw_skill_row(di); return; }
     auto it = items_.find(id);
     if (it == items_.end()) return;
@@ -518,8 +590,14 @@ std::string Window::text_of(int id) const {
     return trim(narrow(buf));
 }
 
+void Window::theme_edits() {
+    for (int id : {ID_SK_INSTR, ID_CV_TEXT})
+        if (HWND e = GetDlgItem(hwnd_, id)) SetWindowTheme(e, is_dark() ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+}
+
 void Window::refresh_theme() {
     apply_window_theme(hwnd_);
+    theme_edits();
     RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
 }
 
@@ -869,16 +947,129 @@ void Window::on_row_click(int id) {
     select_skill(idx);
 }
 
+// ------------------------------------------------------------------------------------------ conversations page
+void Window::build_conversations(int LX, int total_w) {
+    const int PAD = 20, LW = 380, GAP = 24;
+    const int RX = LX + LW + GAP, RW = total_w - LW - GAP;
+    cards_.push_back({R(LX, 96, LW, 570), L"History", 2});
+    conv_list_rc_ = R(LX + PAD, 96 + 54, LW - 2 * PAD, kConvRows * kConvPitch);
+    add_button(ID_CV_CLEAR, BtnKind::Secondary, L"Clear history", LX + PAD, 96 + 570 - PAD - 38, LW - 2 * PAD, 38);
+
+    cards_.push_back({R(RX, 96, RW, 570), L"Conversation", 2});
+    conv_meta_rc_ = R(RX + PAD, 96 + 48, RW - 2 * PAD, 22);
+    add_edit(ID_CV_TEXT, "", RX + PAD, 96 + 78, RW - 2 * PAD, 570 - 78 - PAD, false, true);
+    SendMessageW(GetDlgItem(hwnd_, ID_CV_TEXT), EM_SETREADONLY, TRUE, 0);
+}
+
+void Window::reload_convs() {
+    convs_ = history::load();
+    std::reverse(convs_.begin(), convs_.end());  // newest first
+    conv_scroll_ = std::clamp(conv_scroll_, 0, std::max(0, (int)convs_.size() - kConvRows));
+    if (sel_conv_ >= (int)convs_.size()) sel_conv_ = -1;
+    if (sel_conv_ < 0 && !convs_.empty()) sel_conv_ = 0;
+    rebuild_crows();
+    select_conv(sel_conv_);
+    EnableWindow(GetDlgItem(hwnd_, ID_CV_CLEAR), !convs_.empty());
+}
+
+void Window::rebuild_crows() {
+    for (int id : crow_ids_) DestroyWindow(GetDlgItem(hwnd_, id));
+    crow_ids_.clear();
+    int n = std::min(kConvRows, (int)convs_.size() - conv_scroll_);
+    for (int i = 0; i < n; ++i) {
+        int id = ID_CROW0 + i;
+        HWND b = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | (page_ == 2 ? WS_VISIBLE : 0) | WS_TABSTOP | BS_OWNERDRAW, S(LX_ + 20),
+                                 S(96 + 54 + i * kConvPitch), S(340), S(kConvH), hwnd_, (HMENU)(INT_PTR)id, inst_, nullptr);
+        enable_hover(b);
+        crow_ids_.push_back(id);
+    }
+    inval(R(0, 96, W_, 600));
+}
+
+void Window::select_conv(int index) {
+    sel_conv_ = index;
+    std::wstring text;
+    conv_meta_.clear();
+    conv_failed_ = false;
+    if (index >= 0 && index < (int)convs_.size()) {
+        const auto& e = convs_[index];
+        std::string t = "You said\r\n  \"" + e.transcript + "\"\r\n";
+        if (!e.tools.empty()) {
+            t += "\r\nWhat the assistant did\r\n";
+            int n = 1;
+            for (auto& s : e.tools) {
+                t += "  " + std::to_string(n++) + ". " + s.summary + "\r\n";
+                if (!s.result.empty()) t += "      -> " + s.result + "\r\n";
+            }
+        }
+        t += e.ok() ? "\r\nAnswer\r\n  " + e.answer + "\r\n" : "\r\nError\r\n  " + e.error + "\r\n";
+        // convert bare \n inside tool results / answers to CRLF for the edit control
+        std::string fixed;
+        for (size_t i = 0; i < t.size(); ++i) {
+            if (t[i] == '\n' && (i == 0 || t[i - 1] != '\r')) fixed += '\r';
+            fixed += t[i];
+        }
+        text = widen(fixed);
+        char meta[200];
+        snprintf(meta, sizeof(meta), "%s   -   %.1f s   -   %s%s%s", history::format_time(e.timestamp, (long long)std::time(nullptr)).c_str(),
+                 e.duration_ms / 1000.0, e.provider.c_str(), e.model.empty() ? "" : " / ", e.model.c_str());
+        conv_meta_ = widen(meta);
+        conv_failed_ = !e.ok();
+    } else {
+        text = L"Select a conversation on the left to see the details.";
+    }
+    SetWindowTextW(GetDlgItem(hwnd_, ID_CV_TEXT), text.c_str());
+    inval(conv_meta_rc_);
+    for (int id : crow_ids_) InvalidateRect(GetDlgItem(hwnd_, id), nullptr, FALSE);
+}
+
+void Window::draw_conv_row(const DRAWITEMSTRUCT& di) {
+    const Palette& p = palette();
+    int idx = conv_scroll_ + ((int)di.CtlID - ID_CROW0);
+    if (idx < 0 || idx >= (int)convs_.size()) return;
+    const auto& e = convs_[idx];
+    bool sel = idx == sel_conv_, hover = is_hovered(di.hwndItem);
+    RECT rc = di.rcItem;
+    float w = (float)(rc.right - rc.left), h = (float)(rc.bottom - rc.top), s = bcv_.s();
+    if (!bcv_.begin(di.hDC, rc)) return;
+    bcv_.clear(col(p.card));
+    D2D1_RECT_F r = D2D1::RectF(0, 0, w, h);
+    bcv_.fill_round(r, 10, col(sel || hover ? p.hover_fill : p.input_bg));
+    bcv_.stroke_round(r, 10, col(sel ? p.accent : p.input_border), sel ? 1.6f : 1.f);
+    bcv_.fill_ellipse(w - 16 * s, h / 2, 4.5f * s, 4.5f * s, col(e.ok() ? p.ok : p.danger));
+    bcv_.text(widen(e.transcript), D2D1::RectF(14 * s, 7 * s, w - 34 * s, 27 * s), Style::Bold, col(p.text), Align::Left, true);
+    char sub[96];
+    snprintf(sub, sizeof(sub), "%s   -   %d step%s", history::format_time(e.timestamp, (long long)std::time(nullptr)).c_str(), (int)e.tools.size(),
+             e.tools.size() == 1 ? "" : "s");
+    bcv_.text(widen(sub), D2D1::RectF(14 * s, 28 * s, w - 34 * s, h - 6 * s), Style::Small, col(p.sub), Align::Left, true);
+    bcv_.end();
+}
+
+void Window::clear_history() {
+    if (MessageBoxW(hwnd_, L"Delete all saved conversations?", L"VoiceController", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    history::clear();
+    sel_conv_ = -1;
+    conv_scroll_ = 0;
+    reload_convs();
+}
+
 void Window::on_command(int id, int code) {
     if (id == ID_BASEURL || id == ID_APIKEY || id == ID_MODEL || id == ID_SK_NAME || id == ID_SK_DESC || id == ID_SK_INSTR) {
         if (code == EN_SETFOCUS || code == EN_KILLFOCUS) inval(frames_[id].r);
         return;
     }
     if (code != BN_CLICKED) return;
+    if (id >= ID_CROW0) {
+        int idx = conv_scroll_ + (id - ID_CROW0);
+        if (idx >= 0 && idx < (int)convs_.size()) select_conv(idx);
+        return;
+    }
     if (id >= ID_ROW0) { on_row_click(id); return; }
     switch (id) {
-    case ID_TAB_GENERAL: show_page(0); break;
-    case ID_TAB_SKILLS: show_page(1); break;
+    case ID_NAV_SETTINGS: show_page(0); break;
+    case ID_NAV_SKILLS: show_page(1); break;
+    case ID_NAV_CONV: show_page(2); break;
+    case ID_CV_CLEAR: clear_history(); break;
     case ID_TH_SYS: set_theme("system"); break;
     case ID_TH_LIGHT: set_theme("light"); break;
     case ID_TH_DARK: set_theme("dark"); break;
@@ -926,6 +1117,12 @@ LRESULT CALLBACK Window::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_CTLCOLORSTATIC: return self->on_ctlcolor((HDC)w, (HWND)l);
         case WM_COMMAND: self->on_command(LOWORD(w), HIWORD(w)); return 0;
         case WM_MOUSEWHEEL:
+            if (self->page_ == 2 && (int)self->convs_.size() > kConvRows) {
+                int dir = GET_WHEEL_DELTA_WPARAM(w) > 0 ? -1 : 1;
+                int ns = std::clamp(self->conv_scroll_ + dir, 0, (int)self->convs_.size() - kConvRows);
+                if (ns != self->conv_scroll_) { self->conv_scroll_ = ns; self->rebuild_crows(); self->select_conv(self->sel_conv_); }
+                return 0;
+            }
             if (self->page_ == 1 && (int)self->skills_.size() > kRowsVisible) {
                 int dir = GET_WHEEL_DELTA_WPARAM(w) > 0 ? -1 : 1;
                 int ns = std::clamp(self->scroll_ + dir, 0, (int)self->skills_.size() - kRowsVisible);
@@ -968,5 +1165,8 @@ void SettingsWindow::open(HINSTANCE inst, const Config& current, const HardwareI
 
 bool SettingsWindow::is_open() { return Window::instance != nullptr; }
 HWND SettingsWindow::handle() { return Window::instance ? Window::instance->hwnd() : nullptr; }
+void SettingsWindow::notify_history_changed() {
+    if (Window::instance) Window::instance->on_history_changed();
+}
 
 }  // namespace vc

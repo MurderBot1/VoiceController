@@ -377,3 +377,6 @@ Backend values: `auto | cuda | directml | cpu`.
 - **Theme:** System (follows Windows), Light or Dark; switchable live in Settings, saved as `theme` in config.json. Title bars and popup menus follow it.
 - **Skills page** (`src/agent/skills.*`, stored in `skills.json`): list, create, edit, delete and switch skills on/off. Enabled skills are appended to the assistant's system prompt. The only built-in skill is **Create skill**, which gives the assistant a `create_skill` tool (hidden from the model while the skill is switched off) so you can say "create a skill that...".
 - **HUD monitor:** the HUD appears on the main monitor by default; Settings > HUD monitor can switch it to follow the active window's monitor (`overlay.monitor` = `primary` | `active`).
+
+### Sidebar + Conversations (UI v2.1)
+The settings window now has a left sidebar with **Settings**, **Skills** and **Conversations** (plus the System/Light/Dark switch at its bottom). Every voice command is recorded to `conversations.json` (transcript, each tool step with its result, final answer or error, duration, provider/model; newest 200 kept, local only). The Conversations page lists them (green/red status dot) and shows the selected one in full; it refreshes live when a command finishes, and has "Clear history".

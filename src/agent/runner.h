@@ -17,6 +17,8 @@ struct RunContext {
 struct RunHooks {
     // Called before a tool runs: `summary` like "set_volume(level=30)".
     std::function<void(const std::string& tool, const std::string& summary)> on_tool;
+    // Called after a tool ran (or was declined/unknown) with its result text.
+    std::function<void(const std::string& summary, const std::string& result)> on_tool_result;
     // Called for confirm-tier tools. Return true to allow. Must block until the user decides.
     std::function<bool(const std::string& description)> confirm;
     const std::atomic<bool>* cancel = nullptr;

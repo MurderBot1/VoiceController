@@ -288,6 +288,32 @@ void draw_button(Canvas& cv, const DRAWITEMSTRUCT& di, const BtnInfo& b) {
         }
         break;
     }
+    case BtnKind::Nav: {
+        float rr = 10;
+        if (b.selected) cv.fill_round(r, rr, col(p.accent, 0.16f));
+        else if (hover || down) cv.fill_round(r, rr, col(p.hover_fill));
+        D2D1_COLOR_F ic = col(b.selected ? p.accent : p.sub);
+        float cx = 26 * s, cy = h / 2;
+        float lw = 1.6f * s;
+        if (b.icon == 0) {  // sliders
+            for (int i = -1; i <= 1; ++i) {
+                float y = cy + i * 6 * s;
+                cv.line(cx - 8 * s, y, cx + 8 * s, y, ic, lw);
+                cv.fill_ellipse(cx + (i == 0 ? -2.f : (i < 0 ? 3.f : -4.f)) * s, y, 2.6f * s, 2.6f * s, ic);
+            }
+        } else if (b.icon == 1) {  // sparkle
+            cv.line(cx, cy - 9 * s, cx, cy + 9 * s, ic, lw);
+            cv.line(cx - 9 * s, cy, cx + 9 * s, cy, ic, lw);
+            cv.line(cx - 5 * s, cy - 5 * s, cx + 5 * s, cy + 5 * s, ic, lw);
+            cv.line(cx - 5 * s, cy + 5 * s, cx + 5 * s, cy - 5 * s, ic, lw);
+        } else {  // speech bubble
+            cv.stroke_round(D2D1::RectF(cx - 9 * s, cy - 8 * s, cx + 9 * s, cy + 5 * s), 4, ic, lw);
+            cv.line(cx - 4 * s, cy + 5 * s, cx - 6 * s, cy + 9 * s, ic, lw);
+            cv.line(cx - 6 * s, cy + 9 * s, cx, cy + 5 * s, ic, lw);
+        }
+        cv.text(b.text, D2D1::RectF(48 * s, 0, w - 8 * s, h), Style::Button, col(b.selected ? p.accent : p.text), Align::Left, true);
+        break;
+    }
     case BtnKind::Toggle: {
         // switch on the right, label on the left
         float sw = 40 * s, sh = 22 * s;

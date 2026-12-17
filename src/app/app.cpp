@@ -6,6 +6,7 @@
 #include <chrono>
 #include <future>
 
+#include "agent/history.h"
 #include "agent/skills.h"
 #include "agent/types.h"
 #include "app/secrets.h"
@@ -387,11 +388,18 @@ void App::handle_text(const std::string& text) {
     }
     auto provider = agent::make_provider(cfg_.provider, cfg_.base_url, cfg_.model, key);
 
+    auto started = std::chrono::steady_clock::now();
+    history::Entry entry;
+    entry.transcript = text;
+    entry.provider = cfg_.provider;
+    entry.model = cfg_.model;
+
     agent::RunHooks hooks;
     hooks.cancel = &cancel_;
     hooks.on_tool = [this, quoted](const std::string&, const std::string& summary) {
         ui_post([this, quoted, summary] { set_status(HudKind::Running, L"Running", quoted, widen(summary)); });
     };
+    hooks.on_tool_result = [&entry](const std::string& summary, const std::string& res) { entry.tools.push_back({summary, res}); };
     hooks.confirm = [this](const std::string& what) { return confirm_action(what); };
 
     fg_.skills_text = skills::prompt_section(skills::load());
@@ -403,6 +411,16 @@ void App::handle_text(const std::string& text) {
         ui_post([this, quoted] { set_status(HudKind::Thinking, L"Rate limited - using local model...", quoted); });
         auto local = agent::make_provider("ollama", cfg_.local_base_url, cfg_.local_model, "");
         result = agent_->run(*local, text, fg_, hooks);
+        entry.provider = "ollama";
+        entry.model = cfg_.local_model;
+    }
+
+    if (result.error != "cancelled") {  // remember the exchange for the Conversations screen
+        entry.duration_ms = (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+        entry.answer = result.ok ? result.answer : "";
+        entry.error = result.ok ? "" : (result.error.empty() ? "The request failed" : result.error);
+        history::add(entry);
+        ui_post([] { SettingsWindow::notify_history_changed(); });
     }
 
     if (result.ok) {

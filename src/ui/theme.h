@@ -59,13 +59,14 @@ private:
 };
 
 // ---- Owner-drawn buttons ---------------------------------------------------------------------------
-enum class BtnKind { Primary, Secondary, Dropdown, Segment, Chevron, Toggle };
+enum class BtnKind { Primary, Secondary, Dropdown, Segment, Chevron, Toggle, Nav };
 
 struct BtnInfo {
     BtnKind kind = BtnKind::Secondary;
     std::wstring text;       // button caption / dropdown current value / toggle label
     bool selected = false;   // Segment: selected; Toggle: on
     unsigned surface = 0;    // colour behind the control (card or window bg)
+    int icon = 0;            // Nav: 0 settings, 1 skills, 2 conversations
 };
 
 void enable_hover(HWND h);       // subclass a button to track mouse hover

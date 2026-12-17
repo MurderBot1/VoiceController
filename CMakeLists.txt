@@ -32,7 +32,7 @@ target_include_directories(vc_core PUBLIC src ${CMAKE_BINARY_DIR}/generated ${sh
 target_compile_definitions(vc_core PUBLIC SHERPA_ONNX_BUILD_SHARED_LIBS UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(vc_core PUBLIC nlohmann_json::nlohmann_json
     user32 shell32 gdi32 ole32 oleaut32 advapi32 winhttp bcrypt d2d1 dwrite dxgi
-    winmm shlwapi comctl32 uuid crypt32)
+    winmm shlwapi comctl32 uxtheme uuid crypt32)
 target_link_libraries(vc_core PUBLIC ${sherpa_SOURCE_DIR}/lib/sherpa-onnx-c-api.lib delayimp)
 target_link_options(vc_core INTERFACE /DELAYLOAD:sherpa-onnx-c-api.dll)
 if(MSVC)

@@ -18,6 +18,7 @@ public:
                      std::function<void(const Config&)> on_save);
     static bool is_open();
     static HWND handle();  // for IsDialogMessage (Tab / Esc handling) in the main loop; null if closed
+    static void notify_history_changed();  // a command finished: refresh the Conversations page if it is showing
 };
 
 }  // namespace vc
