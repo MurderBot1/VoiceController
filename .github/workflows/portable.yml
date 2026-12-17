@@ -38,7 +38,7 @@ jobs:
 
       - name: Build (Linux / macOS)
         if: runner.os != 'Windows'
-        run: cmake --build build --parallel --target voicecontroller_cli vc_portable_tests
+        run: cmake --build build --parallel
 
       - name: Test (Linux / macOS)
         if: runner.os != 'Windows'
