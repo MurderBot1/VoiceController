@@ -5,19 +5,28 @@
 namespace vc::tools {
 
 void Registry::add(Tool t) {
+    std::lock_guard<std::mutex> lk(*mu_);
+    auto p = std::make_shared<Tool>(std::move(t));
     for (auto& e : tools_)
-        if (e.name == t.name) { e = std::move(t); return; }
-    tools_.push_back(std::move(t));
+        if (e->name == p->name) { retired_.push_back(e); e = p; return; }
+    tools_.push_back(std::move(p));
 }
 
 const Tool* Registry::find(const std::string& name) const {
-    for (auto& t : tools_) if (t.name == name && (!t.available || t.available())) return &t;
+    std::lock_guard<std::mutex> lk(*mu_);
+    for (auto& t : tools_) if (t->name == name && (!t->available || t->available())) return t.get();
     return nullptr;
+}
+
+size_t Registry::size() const {
+    std::lock_guard<std::mutex> lk(*mu_);
+    return tools_.size();
 }
 
 std::vector<agent::ToolSpec> Registry::specs() const {
     std::vector<agent::ToolSpec> out;
-    for (auto& t : tools_) if (!t.available || t.available()) out.push_back({t.name, t.description, t.parameters});
+    std::lock_guard<std::mutex> lk(*mu_);
+    for (auto& t : tools_) if (!t->available || t->available()) out.push_back({t->name, t->description, t->parameters});
     return out;
 }
 
@@ -45,9 +54,13 @@ std::string summarize_call(const std::string& name, const json& args) {
 }
 
 size_t Registry::remove_source(const std::string& source) {
-    size_t before = tools_.size();
-    tools_.erase(std::remove_if(tools_.begin(), tools_.end(), [&](const Tool& t) { return t.source == source; }), tools_.end());
-    return before - tools_.size();
+    std::lock_guard<std::mutex> lk(*mu_);
+    size_t removed = 0;
+    for (auto it = tools_.begin(); it != tools_.end();) {
+        if ((*it)->source == source) { retired_.push_back(*it); it = tools_.erase(it); ++removed; }
+        else ++it;
+    }
+    return removed;
 }
 
 }  // namespace vc::tools

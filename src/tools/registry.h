@@ -1,6 +1,8 @@
 #pragma once
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -35,9 +37,14 @@ public:
     // Removes every tool whose `source` matches (used to reload plugin tools). Returns how many were removed.
     size_t remove_source(const std::string& source);
     std::vector<agent::ToolSpec> specs() const;
-    size_t size() const { return tools_.size(); }
+    size_t size() const;
 private:
-    std::vector<Tool> tools_;
+    // Thread-safe: conversations run on different threads and a plugin reload can happen while a tool is running.
+    // Tools are heap-allocated and never freed while the registry lives (replaced/removed ones move to retired_), so a
+    // `const Tool*` returned by find() stays valid for the duration of a call.
+    mutable std::shared_ptr<std::mutex> mu_ = std::make_shared<std::mutex>();
+    std::vector<std::shared_ptr<Tool>> tools_;
+    std::vector<std::shared_ptr<Tool>> retired_;
 };
 
 // Schema helpers
