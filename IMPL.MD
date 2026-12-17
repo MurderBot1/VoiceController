@@ -396,3 +396,62 @@ The settings window now has a left sidebar with **Settings**, **Skills** and **C
 
 ### Browser tools (Windows UI Automation)
 `src/tools/browser.cpp`: six tools that drive the user's real browser (Chrome, Edge, Firefox, Brave, Opera, Vivaldi...) with no extension or debug port: `browser_snapshot` (numbered visible links/buttons/text boxes/checkboxes of the page, plus title and URL), `browser_click`, `browser_type`, `browser_navigate`, `browser_get_text`, `browser_tabs`. All are moderate tier (shown on the HUD card). Safety: click/type/tabs refuse to act if a different browser window is in front than the one snapshotted; password fields are never typed into; navigate allows only http/https. Click/type by text take a snapshot automatically. Verified against an isolated Edge window (throwaway profile): click, type (page received input events), checkbox, navigate, get_text, tabs, link click.
+
+---
+
+## 14. Cross-platform release (macOS / Linux + Windows rebinding) — as built
+
+The cross-platform work (agents A01–A15) is merged on top of the Windows feature set. Summary of what was added:
+
+* **Rebindable push-to-talk on all three OSes.** Portable `Binding` type (`src/platform/hotkey.h/.cpp`,
+  `src/platform/binding_matcher.*`) with canonical key names, aliases, mouse buttons (`mouse:left|right|middle|x1|x2`),
+  optional modifiers, list serialisation (`a|b`), user-facing `describe()` and risky-binding warnings. Config gains
+  `push_to_talk.bindings` (default `mouse:x1`) and migrates legacy `button` (`xbutton1`→`mouse:x1`, `xbutton2`→`mouse:x2`,
+  `both`→`mouse:x1|mouse:x2`); legacy `button` is still written once for older builds. Up to 3 bindings with capture UI
+  in both Settings windows (Windows `src/ui/settings.cpp` A03; Qt `src/qt/binding_capture.*` A10 + `settings_window.*`),
+  chip add/remove/reset, "Block default action while held" (`suppress`), warnings for plain left/right click, typing keys
+  with suppression, duplicates and Escape. Backends: Windows low-level mouse+keyboard hooks (`src/input/win_hotkey.*`,
+  A02); macOS CGEventTap + Accessibility/Input Monitoring helpers (`src/mac/hotkey_mac.mm`, `permissions_mac.mm`, A07);
+  Linux X11 XInput2/XGrab with evdev fallback for Wayland (`src/linux/hotkey_x11/evdev/linux.cpp`, udev rule in
+  `packaging/linux/99-voicecontroller.rules`, A08). `VC_HOTKEY_BACKEND=x11|evdev` overrides backend selection;
+  `VC_EVDEV_SUPPRESS=1` opts into uinput suppression on evdev.
+* **Shared assistant core.** `src/core/assistant.*` + `src/core/services.*` extracted from the Win32 `App` (A04); the
+  Windows app and the Qt app both implement `core::Frontend` (contracts in `src/platform/hotkey.h`, `src/core/frontend.h`,
+  `src/core/assistant.h`). Multi-conversation sessions, reply targeting, dismiss/TTS-stop, confirm serialisation, 1 h
+  expiry, history recording, provisioning/backend/speech init and hotkey ownership are shared.
+* **Qt 6 desktop app for macOS/Linux** (`src/qt/`, A09/A10, target `voicecontroller`): frameless click-through HUD card
+  stack (with `LayerShellQt` on Wayland when available, `NSWindow` helper in `src/mac/hud_mac.mm` on macOS), tray icon
+  and menu, confirm dialog (Deny default, 30 s timeout, serialised), first-run setup progress dialog, Settings window
+  with General / Skills / Conversations pages, live theme preview and auto/light/dark themes, provider/model/Ollama
+  controls, binding capture and permission banner, single-instance handshake and `--say`/`--show-hud`/`--show-confirm`/
+  `--bench`/`--version` modes.
+* **Unix platform layer** (auto-included `cmake/modules/*.cmake`, A05–A14): miniaudio recorder/player
+  (`src/posix/recorder_miniaudio.cpp`, `player_miniaudio.cpp`); sherpa-onnx runtime packs loaded via `dlopen` with
+  provisioning, SHA-256 verification, tar extraction and hardware detection/plan including CoreML (`src/posix/
+  speech_engine_unix.cpp`, `provision_unix.cpp`, `gpu_detect_unix.cpp`); full built-in tool set with Windows-identical
+  names/schemas/tiers (`src/tools/builtin_unix.cpp`, `src/posix/tools_unix_common.*`, `src/mac/tools_mac.mm`,
+  `src/linux/tools_linux.cpp`) and six browser tools via macOS Accessibility or Linux AT-SPI2 + XTest fallbacks
+  (`src/mac/browser_mac.mm`, `src/linux/browser_linux.cpp`, `src/posix/browser_common.*`); updater asset selection by
+  OS/arch (`src/platform/update_assets.cpp`), self-update for Linux AppImage and macOS `.app`, autostart entries and
+  `flock`+socket single instance (`src/posix/installer_unix.cpp`, `single_instance_unix.cpp`, `self_update_unix.cpp`).
+* **Packaging and CI**: `packaging/macos/make_app.sh` (+ `Info.plist.in`, `entitlements.plist`) builds
+  `VoiceController-macos-<arch>.zip`/`.dmg`; `packaging/linux/make_appimage.sh` builds
+  `VoiceController-linux-<arch>.AppImage`/`.tar.gz`; `release.yml` publishes them with `SHA256SUMS` alongside
+  `VoiceController.exe` without blocking the Windows release (`docs/PACKAGING.md`). `.github/workflows/unix-app.yml`
+  builds/tests/packages the Qt app on Linux x86_64/aarch64 and macOS arm64/x86_64; `portable.yml` builds/tests the CLI
+  and portable/unix tests on Linux (under Xvfb), macOS and Windows, runs the fake-provider CLI E2E on Linux/macOS and
+  validates `--tool list`.
+* **Tests/docs**: `vc_tests` (Windows-only integration incl. `tests/core/test_assistant.cpp` with fake frontend,
+  provider, speech, audio, hotkeys), `vc_portable_tests` (Binding, matcher, updater assets, config migration, provider
+  formats, plugins, core agent loop), `vc_unix_tests` + module targets (`tests/unix/*`, Qt offscreen tests incl. the
+  binding capture UI), and the documentation set: `docs/QA.md` (status matrix + manual QA scripts per OS),
+  `docs/PORTING.md` (platform status and gaps), `docs/PACKAGING.md`, `docs/PLUGIN_TOOLS.md` (OS notes),
+  `docs/RELEASE_READINESS.md` (one-page readiness), `docs/XPLAT_ARCHITECTURE.md` (design).
+
+**Verification status (honest):** Windows behaviour is covered by the existing `vc_tests`/`vc_portable_tests` and the
+manual steps recorded above; the new Windows rebinding hook/UI (A02/A03) has headless tests but still needs the WN1
+manual check on the dev machine. On macOS and Linux CI proves compilation, headless logic tests, Qt offscreen widget
+tests and packaged `--version` smoke tests; **no real GUI, audio device, global hook, browser, tray, login autostart or
+self-update has been exercised on macOS/Linux hardware**, and no CI job downloads the speech pack/models (`voicecontroller_cli`
+has no Unix `--selftest`/`--provision` yet). See `docs/QA.md` for the per-cell status (`verified-by-test` /
+`verified-by-human` / `builds-only` / `n/a`) and the manual QA scripts required before claiming macOS/Linux parity.

@@ -72,6 +72,54 @@ Common `run` fields: `timeout_ms` (default 20000, max 120000), `max_output` (def
 
 See `examples/tools/*.json` in the repository (`open_folder`, `disk_free`, `word_count`).
 
+## Operating-system notes
+
+The manifest format is OS-independent; these are the per-OS details when writing and debugging tools.
+
+* **OS selection for `command`:** `windows` is used on Windows, `macos` on macOS arm64 **and** x86_64, `linux` on
+  Linux x86_64 **and** aarch64; if the key for the current OS is absent, `default` is used. There is no arm64/x86_64
+  distinction inside a key — if an argv needs a different binary path per architecture, use a script that detects
+  `platform.machine()`/`uname -m`, or install a helper on `PATH` under a stable name.
+* **`PATH` when the GUI app is launched from the desktop:** on macOS a Finder/LaunchAgent-launched app usually gets a
+  minimal `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`), so Homebrew tools in `/opt/homebrew/bin` or `/usr/local/bin` are not
+  found by bare name. On Linux a `.desktop` launch may not include `~/.local/bin` or other shell-profile additions. Use
+  absolute paths (e.g. `/opt/homebrew/bin/ffmpeg`) or a first argv element that exists in `/usr/bin` for commands that
+  must work from the tray launch. When launched from a terminal the full shell `PATH` is inherited.
+* **macOS:**
+  * `python3` comes with the Xcode Command Line Tools; `node` and `pwsh` only exist if the user installed them (via
+    Homebrew, nvm, Microsoft's installer, ...), and are often not on the minimal GUI `PATH` — use their absolute path.
+  * A `command` that drives GUI apps (`osascript`, `open`, `screencapture`, ...) runs as a child of VoiceController:
+    macOS TCC attributes prompts to VoiceController, so the relevant permission (Automation/Apple Events,
+    Accessibility, Screen Recording) must be granted to VoiceController, and `NSAppleEventsUsageDescription` is
+    already in its `Info.plist`.
+  * `open` is macOS-only; do not put `xdg-open` in a shared `default` argv.
+* **Linux:**
+  * `python3` is normally present, `python` often is not; prefer `python` language with `python3` first (already the
+    fallback order). `pwsh` is usually absent unless installed manually. Test the interpreter's presence yourself — a
+    missing interpreter produces a "not found/not started" error appended to the tool result.
+  * Prefer `xdg-open` for URLs/files. For GUI input use `wtype`/`ydotool` on Wayland or `xdotool` on X11 (helpers may
+    not be installed; see the README helper list).
+  * Scripts are executed from the interpreter's argv with the temp file path; they do not need an executable bit, but
+    they do need `TMPDIR` to be writable.
+  * Wayland/X11 session differences apply to plugin commands as much as to built-in tools.
+* **Windows:**
+  * `python` falls back to `py -3` if installed; `node` and `pwsh` (PowerShell 7+) must be installed separately
+    (`pwsh` is not the built-in `powershell.exe`).
+  * Avoid `cmd /c`, `powershell -Command` and shell wrappers in `command` when parameters contain user text (the
+    metacharacter caveat above). Prefer direct executables such as `explorer.exe`.
+* **Scripts on all platforms:** the call arguments arrive as a JSON object on stdin and as `VC_ARG_<NAME>` environment
+  variables. Use simple snake_case parameter names (`^[a-z][a-z0-9_]*$`) so the `VC_ARG_` names are unambiguous.
+  The script's working directory is the app's working directory unless `cwd` is set in `run`. Write results to stdout
+  (and diagnostics to stderr); the combined output is returned to the model, truncated to `max_output`.
+* **`{{param}}` values** are single argv entries on every OS; no shell quoting is applied, so your program receives the
+  exact value (including spaces, quotes and newlines) as one argument. Declare required parameters in `required` and
+  validate values inside the script if the target program cannot.
+* **Tested in CI:** validation, OS key selection, hostile-value argument separation, non-zero exit and missing-program
+  reporting, timeouts, and a `python` script tool are covered headlessly by `tests/test_plugins.cpp` on Windows,
+  macOS and Linux (`vc_portable_tests`). `node` and `pwsh` script tools are not exercised in CI and require manual QA on
+  machines where those interpreters are installed. Running real plugin commands against desktop apps is also manual QA
+  on macOS/Linux (the same helper/permission limitations as built-in tools apply).
+
 ## Caveats
 
 * **`cmd /c` re-parses metacharacters.** Placeholders are safe because each value stays one argv entry, but if `argv[0]` is
