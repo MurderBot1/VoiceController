@@ -1,0 +1,21 @@
+{
+  "name": "open_folder",
+  "description": "Open a folder in the system file manager (Explorer, Finder or the default file manager).",
+  "version": "1.0",
+  "parameters": {
+    "type": "object",
+    "properties": { "path": { "type": "string", "description": "Absolute path of the folder to open" } },
+    "required": ["path"]
+  },
+  "tier": "moderate",
+  "run": {
+    "type": "command",
+    "command": {
+      "windows": ["explorer.exe", "{{path}}"],
+      "macos": ["open", "{{path}}"],
+      "linux": ["xdg-open", "{{path}}"]
+    },
+    "timeout_ms": 10000,
+    "max_output": 1000
+  }
+}

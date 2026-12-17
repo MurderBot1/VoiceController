@@ -21,7 +21,7 @@ cross-platform scripting language.
   "run": {
     "type": "command",
     "command": {
-      "windows": ["cmd", "/c", "start", "", "spotify:search:{{name}}"],
+      "windows": ["explorer.exe", "spotify:search:{{name}}"],
       "macos":   ["open", "spotify:search:{{name}}"],
       "linux":   ["xdg-open", "spotify:search:{{name}}"]
     },
@@ -71,3 +71,14 @@ Common `run` fields: `timeout_ms` (default 20000, max 120000), `max_output` (def
 ## Examples shipped with the app
 
 See `examples/tools/*.json` in the repository (`open_folder`, `disk_free`, `word_count`).
+
+## Caveats
+
+* **`cmd /c` re-parses metacharacters.** Placeholders are safe because each value stays one argv entry, but if `argv[0]` is
+  `cmd` (or `sh -c`, `powershell -Command`, ...), that program then parses its own command string again and `&`, `|`, `%VAR%`
+  or `;` inside a value become live syntax. Prefer direct executables (`explorer.exe`, `open`, `xdg-open`, `python`) and
+  pass user text as a separate argument, never inside a shell command string.
+* A non-zero exit code or a timeout is appended to the tool result so the model can react; on timeout the process (and its
+  child processes) is killed.
+* For `python`, `python3` is tried first, then `python` (and `py -3` on Windows).
+* Tools with no command for the current OS (and no `default`) are skipped at load time with the notice "not available on this OS".
