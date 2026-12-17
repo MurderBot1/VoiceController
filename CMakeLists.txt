@@ -29,7 +29,7 @@ if(WIN32)
 file(GLOB_RECURSE VC_SOURCES CONFIGURE_DEPENDS src/*.cpp)
 list(FILTER VC_SOURCES EXCLUDE REGEX "src/main\\.cpp$")
 # macOS/Linux-only and portable-front-end files never belong to the Windows app (see the portable build below).
-list(FILTER VC_SOURCES EXCLUDE REGEX "src/portable/|src/main_cli\\.cpp$|src/tools/(portable_tools|builtin_portable)\\.cpp$")
+list(FILTER VC_SOURCES EXCLUDE REGEX "src/portable/|src/main_cli\\.cpp$|src/tools/(portable_tools|builtin_portable|builtin_unix)\\.cpp$")
 # macOS/Linux-only code lives in these directories and is never part of the Windows build
 list(FILTER VC_SOURCES EXCLUDE REGEX "src/(qt|mac|linux|posix)/")
 
