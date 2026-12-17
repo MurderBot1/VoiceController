@@ -18,7 +18,7 @@ std::string narrow(const std::wstring& s);
 //   Windows %LOCALAPPDATA%\VoiceController
 //   macOS   ~/Library/Application Support/VoiceController
 //   Linux   $XDG_DATA_HOME/VoiceController or ~/.local/share/VoiceController
-// On macOS/Linux the VC_DATA_DIR environment variable overrides it (used by tests and sandboxes).
+// The VC_DATA_DIR environment variable overrides it on every OS (used by tests and sandboxes).
 const std::filesystem::path& app_dir();
 
 // Pure path computation behind app_dir(), exposed so each OS rule can be tested on any host.

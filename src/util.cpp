@@ -2,6 +2,7 @@
 
 #ifdef _WIN32
 #include <shlobj.h>
+#include <cstdlib>
 #else
 #include <unistd.h>
 #include <climits>
@@ -90,11 +91,16 @@ const std::filesystem::path& app_dir() {
     static std::filesystem::path dir = [] {
         std::filesystem::path d;
 #ifdef _WIN32
-        PWSTR p = nullptr;
-        std::filesystem::path base;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p))) base = p;
-        CoTaskMemFree(p);
-        d = base / L"VoiceController";
+        const char* vc_data_dir = std::getenv("VC_DATA_DIR");
+        if (vc_data_dir && *vc_data_dir) {
+            d = std::filesystem::path(widen(vc_data_dir));
+        } else {
+            PWSTR p = nullptr;
+            std::filesystem::path base;
+            if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p))) base = p;
+            CoTaskMemFree(p);
+            d = base / L"VoiceController";
+        }
 #else
         auto env = [](const char* k) { const char* v = std::getenv(k); return std::string(v ? v : ""); };
         if (!env("VC_DATA_DIR").empty()) {
