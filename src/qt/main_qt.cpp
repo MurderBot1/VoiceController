@@ -33,6 +33,7 @@
 #include "qt/confirm_dialog.h"
 #include "qt/hud_overlay.h"
 #include "qt/qt_frontend.h"
+#include "qt/settings_window.h"
 #include "qt/theme.h"
 #include "speech/speech_engine.h"
 #include "util.h"
@@ -211,6 +212,18 @@ int main(int argc, char** argv) {
     frontend.install_services(post_update);
     vc::core::Assistant assistant(frontend, cfg);
     frontend.attach_assistant(&assistant);
+
+    // Wire the Settings window once (A10) to the live Config, the Assistant and the host hooks.
+    {
+        vc::qt::SettingsContext sctx;
+        sctx.config = &cfg;
+        sctx.assistant = &assistant;
+        sctx.on_saved = [&frontend] { frontend.apply_config(); };
+#if defined(VC_HAVE_UNIX_UPDATER)
+        sctx.set_autostart = [](bool on) { vc::install::set_autostart(on); };
+#endif
+        vc::qt::SettingsWindow::set_context(std::move(sctx));
+    }
 
     QObject::connect(&app, &QCoreApplication::aboutToQuit, [&] {
         frontend.shutdown();

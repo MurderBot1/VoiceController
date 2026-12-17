@@ -113,7 +113,12 @@ bool QtFrontend::is_dev_build() { return std::string(VC_VERSION_STRING) == "0.0.
 void QtFrontend::install_services(bool launched_for_update) {
     auto& host = core::services().host;
     host.relaunch = [this] { relaunch(); };
-    host.history_changed = [this] { post([this] { emit history_changed(); }); };
+    host.history_changed = [this] {
+        post([this] {
+            emit history_changed();
+            SettingsWindow::notify_history_changed();
+        });
+    };
     host.hook_failed = [this] { tray_.set_icon(Tray::Icon::Error); };
     host.launched_for_update = launched_for_update;
     host.setup_progress = [this](const std::vector<Backend>& chain, std::function<void(bool, std::vector<Backend>)> done) {
