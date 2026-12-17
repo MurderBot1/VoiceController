@@ -14,6 +14,7 @@
 #include "input/mouse_hook.h"
 #include "install/installer.h"
 #include "install/provision.h"
+#include "tools/plugins.h"
 #include "tools/win_util.h"
 #include "ui/confirm.h"
 #include "ui/settings.h"
@@ -79,6 +80,11 @@ int App::run(HINSTANCE inst) {
         tray_.set_icon(Tray::Icon::Error);
     }
     tools::register_builtin_tools(registry_);
+    {   // plugin tools: JSON manifests in the tools folder (see docs/PLUGIN_TOOLS.md)
+        auto rep = plugins::load_into(registry_);
+        for (auto& n : rep.loaded) log("plugin tool loaded: %s", n.c_str());
+        for (auto& [file, why] : rep.errors) log("plugin tool rejected (%s): %s", file.c_str(), why.c_str());
+    }
     overlay_.set_handlers([this](int id) { dismiss_session(id); }, [this](int id) { select_session(id); });
 
     begin_startup();

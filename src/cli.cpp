@@ -17,6 +17,7 @@
 #include "hw/gpu_detect.h"
 #include "install/provision.h"
 #include "speech/speech_engine.h"
+#include "tools/plugins.h"
 #include "tools/registry.h"
 #include "ui/confirm.h"
 #include "util.h"
@@ -114,6 +115,7 @@ int cmd_tool(int argc, wchar_t** argv) {
     if (argc < 3) { out("usage: --tool <name> [json-args]"); return 1; }
     tools::Registry reg;
     tools::register_builtin_tools(reg);
+    plugins::load_into(reg);
     std::string name = narrow(argv[2]);
     if (name == "list") {
         for (auto& s : reg.specs()) out(s.name + " - " + s.description);
@@ -144,6 +146,7 @@ int cmd_ask(const Config& cfg, int argc, wchar_t** argv) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     tools::Registry reg;
     tools::register_builtin_tools(reg);
+    plugins::load_into(reg);
     auto provider = agent::make_provider(cfg.provider, cfg.base_url, cfg.model, secrets::get_key(cfg.provider));
     agent::Agent ag(cfg.max_tool_steps, reg);
     agent::RunHooks hooks;
