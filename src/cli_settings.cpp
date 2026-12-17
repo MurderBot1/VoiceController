@@ -75,3 +75,41 @@ int run_show_settings(int argc, wchar_t** argv) {
 }
 
 }  // namespace vc
+
+// Developer helper: `--show-hud` shows several demo conversation cards so clicking (select / dismiss) can be tried.
+#include "ui/overlay.h"
+
+namespace vc {
+int run_show_hud(int argc, wchar_t** argv) {
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = host_proc;
+    wc.hInstance = inst;
+    wc.lpszClassName = L"VCHudHost";
+    RegisterClassW(&wc);
+    HWND host = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, inst, nullptr);
+    set_ui_window(host);
+    Config cfg = Config::load();
+    for (int i = 2; i < argc; ++i) {
+        std::wstring a = argv[i];
+        if (a == L"light" || a == L"dark") cfg.theme = narrow(a);
+    }
+    ui::set_mode(cfg.theme);
+    Overlay ov;
+    ov.create(inst);
+    ov.configure(cfg.corner, cfg.opacity, cfg.hud_monitor);
+    ov.set_handlers([&ov](int id) { ov.remove_card(id); }, [&ov](int id) { ov.set_selected(ov.selected() == id ? 0 : id); });
+    ov.show_card(1, HudKind::Done, L"Done", L"“Turn the volume down to thirty percent”", L"Volume set to 30 percent.");
+    ov.show_card(2, HudKind::Done, L"Done", L"“Open notepad and type hello world”", L"Opened Notepad and typed it.", Overlay::kHourMs, 3);
+    ov.show_card(3, HudKind::Error, L"Something went wrong", L"“Search google for weather in Seattle”", L"Can't reach Ollama at http://localhost:11434");
+    ov.show_card(4, HudKind::Thinking, L"Thinking...", L"“What's using all my memory?”");
+    ov.set_selected(2);
+    ULONGLONG end = GetTickCount64() + 25000;
+    MSG m;
+    while (GetTickCount64() < end) {
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+        Sleep(10);
+    }
+    return 0;
+}
+}  // namespace vc

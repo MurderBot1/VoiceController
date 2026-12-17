@@ -44,7 +44,8 @@ App::~App() {
     quitting_ = true;
     player_.stop();
     if (init_thread_.joinable()) init_thread_.join();
-    if (worker_.joinable()) worker_.join();
+    for (auto& [id, s] : sessions_) s->cancel = true;
+    for (int i = 0; i < 100 && workers_ > 0; ++i) Sleep(50);  // let running agents notice the cancel
     if (update_thread_.joinable()) update_thread_.join();
 }
 
@@ -77,8 +78,8 @@ int App::run(HINSTANCE inst) {
         set_status(HudKind::Error, L"Mouse hook failed", L"", L"Push-to-talk is unavailable.", 6);
         tray_.set_icon(Tray::Icon::Error);
     }
-    agent_ = std::make_unique<agent::Agent>(cfg_.max_tool_steps, registry_);
     tools::register_builtin_tools(registry_);
+    overlay_.set_handlers([this](int id) { dismiss_session(id); }, [this](int id) { select_session(id); });
 
     begin_startup();
 
@@ -237,6 +238,14 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_VC_PTT: on_ptt(w == 1, (int)l); return 0;
+    case WM_COPYDATA: {
+        auto* cds = reinterpret_cast<COPYDATASTRUCT*>(l);
+        if (install::is_dev_build() && cds && cds->dwData == 0x56434D53 && cds->lpData) {
+            submit_text(std::string((const char*)cds->lpData, cds->cbData));
+            return TRUE;
+        }
+        return FALSE;
+    }
     case WM_VC_TRAY:
         if (LOWORD(l) == WM_RBUTTONUP || LOWORD(l) == WM_CONTEXTMENU || LOWORD(l) == WM_LBUTTONUP) show_menu();
         return 0;
@@ -301,10 +310,26 @@ void App::show_menu() {
 void App::on_ptt(bool down, int button) {
     if (down) {
         player_.stop();  // barge-in: pressing the button interrupts speech
-        if (recorder_.recording() || busy_) return;
+        if (recorder_.recording()) return;
         if (!speech_ready_) {
             set_status(HudKind::Info, L"Still loading speech models...", L"", L"Try again in a moment.", 2.5);
             return;
+        }
+        // A selected, idle conversation makes this recording a reply to it; otherwise it starts a new conversation.
+        target_session_ = 0;
+        std::wstring reply_hint;
+        int sel = overlay_.selected();
+        if (sel > 0) {
+            auto it = sessions_.find(sel);
+            if (it != sessions_.end()) {
+                if (it->second->busy) {
+                    set_status(HudKind::Info, L"That conversation is still working", L"",
+                               L"Wait for its answer, or click it again to deselect and start a new message.", 4);
+                    return;
+                }
+                target_session_ = sel;
+                reply_hint = L"Replying to " + it->second->last_transcript;
+            }
         }
         std::string err;
         if (!recorder_.start(&err)) {
@@ -312,11 +337,10 @@ void App::on_ptt(bool down, int button) {
             return;
         }
         capture_foreground();
-        cancel_ = false;
         press_tick_ = GetTickCount64();
         press_button_ = button;
         tray_.set_icon(Tray::Icon::Active);
-        set_status(HudKind::Listening, L"Listening...");
+        overlay_.show(HudKind::Listening, L"Listening...", L"", reply_hint);
         return;
     }
     if (!recorder_.recording() || button != press_button_) return;
@@ -324,8 +348,8 @@ void App::on_ptt(bool down, int button) {
     auto samples = recorder_.stop();
     log("PTT released after %.0f ms, captured %.2f s of audio", held_ms, samples.size() / 16000.0);
     tray_.set_icon(Tray::Icon::Idle);
+    overlay_.remove_card(Overlay::kListenId);
     if (held_ms < cfg_.min_hold_ms) {
-        overlay_.hide();
         // The click was swallowed; give the app the side-button click it would have had.
         if (cfg_.suppress_default_action) mouse_hook::replay_click(button);
         return;
@@ -335,25 +359,76 @@ void App::on_ptt(bool down, int button) {
 
 void App::process_clip(std::vector<float> samples) {
     if (cfg_.debug_save_audio) write_wav16((app_dir() / L"last_clip.wav").wstring(), samples, Recorder::kSampleRate);
-    if (samples.size() < Recorder::kSampleRate / 5) {  // < 0.2 s of audio
-        overlay_.hide();
-        return;
-    }
-    busy_ = true;
-    set_status(HudKind::Transcribing, L"Transcribing...");
-    if (worker_.joinable()) worker_.join();
-    worker_ = std::thread([this, samples = std::move(samples)] {
+    if (samples.size() < Recorder::kSampleRate / 5) return;  // < 0.2 s of audio
+
+    bool is_reply = false;
+    std::shared_ptr<Session> s = begin_session(&is_reply);
+    session_card(s->id, HudKind::Transcribing, L"Transcribing...", is_reply ? s->last_transcript : L"", is_reply ? L"Your reply" : L"");
+
+    ++workers_;
+    std::thread([this, s, is_reply, samples = std::move(samples)] {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         auto t0 = GetTickCount64();
         std::string text = speech_.transcribe(samples);
         log("STT %llu ms: \"%s\"", (unsigned long long)(GetTickCount64() - t0), text.c_str());
         if (text.empty()) {
-            ui_post([this] { set_status(HudKind::Info, L"Didn't catch that", L"", L"No speech detected.", 2.5); });
+            ui_post([this, s, is_reply] {
+                s->busy = false;
+                if (!sessions_.count(s->id)) return;
+                if (is_reply) {  // keep the conversation as it was
+                    session_card(s->id, HudKind::Done, L"Didn't catch that - try again", s->last_transcript, s->last_answer);
+                } else {
+                    dismiss_session(s->id);
+                    set_status(HudKind::Info, L"Didn't catch that", L"", L"No speech detected.", 2.5);
+                }
+            });
         } else {
-            handle_text(text);
+            handle_text(s, text);
         }
-        busy_ = false;
-    });
+        s->busy = false;
+        --workers_;
+    }).detach();
+}
+
+// Picks the conversation for a new message: the reply target chosen at record time, or a brand-new conversation with
+// its own agent (and therefore its own context). Marks it busy and consumes the card selection.
+std::shared_ptr<Session> App::begin_session(bool* is_reply) {
+    std::shared_ptr<Session> s;
+    if (target_session_) {
+        auto it = sessions_.find(target_session_);
+        if (it != sessions_.end()) s = it->second;
+    }
+    *is_reply = s != nullptr;
+    if (!s) {
+        s = std::make_shared<Session>();
+        s->id = ++next_session_id_;
+        s->agent = std::make_unique<agent::Agent>(cfg_.max_tool_steps, registry_);
+        s->ctx = fg_;
+        sessions_[s->id] = s;
+    }
+    target_session_ = 0;
+    overlay_.set_selected(0);  // the selection has been used
+    s->busy = true;
+    s->cancel = false;
+    return s;
+}
+
+// Dev builds only (see --say): submit typed text as if it had been spoken. Replies to the selected card, like the mic does.
+void App::submit_text(const std::string& text) {
+    int sel = overlay_.selected();
+    target_session_ = 0;
+    if (sel > 0 && sessions_.count(sel) && !sessions_[sel]->busy) target_session_ = sel;
+    capture_foreground();
+    bool is_reply = false;
+    std::shared_ptr<Session> s = begin_session(&is_reply);
+    session_card(s->id, HudKind::Thinking, L"Thinking...", L"", is_reply ? L"Your reply" : L"");
+    ++workers_;
+    std::thread([this, s, text] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        handle_text(s, text);
+        s->busy = false;
+        --workers_;
+    }).detach();
 }
 
 void App::capture_foreground() {
@@ -373,16 +448,42 @@ void App::capture_foreground() {
     }
 }
 
-// Worker thread: transcript -> AI agent (tool-calling loop) -> HUD + spoken answer.
-void App::handle_text(const std::string& text) {
+// UI thread: show/update the card of a conversation (ignored once it has been dismissed).
+void App::session_card(int id, HudKind kind, const std::wstring& status, const std::wstring& transcript, const std::wstring& detail) {
+    auto it = sessions_.find(id);
+    if (it == sessions_.end()) return;
+    overlay_.show_card(id, kind, status, transcript, detail, Overlay::kHourMs, it->second->messages);
+}
+
+void App::dismiss_session(int id) {
+    auto it = sessions_.find(id);
+    if (it != sessions_.end()) {
+        it->second->cancel = true;  // stops its agent loop / pending HTTP request
+        sessions_.erase(it);
+    }
+    overlay_.remove_card(id);
+}
+
+void App::select_session(int id) {
+    if (!sessions_.count(id)) return;
+    overlay_.set_selected(overlay_.selected() == id ? 0 : id);
+}
+
+// Worker thread: transcript -> AI agent (tool-calling loop) -> card + spoken answer. One agent per conversation.
+void App::handle_text(std::shared_ptr<Session> s, const std::string& text) {
+    const int id = s->id;
     std::wstring quoted = L"“" + widen(text) + L"”";
-    ui_post([this, quoted] { set_status(HudKind::Thinking, L"Thinking...", quoted); });
+    ui_post([this, s, id, quoted] {
+        if (!sessions_.count(id)) return;
+        s->last_transcript = quoted;
+        session_card(id, HudKind::Thinking, L"Thinking...", quoted);
+    });
 
     std::string key = secrets::get_key(cfg_.provider);
     bool needs_key = cfg_.provider != "ollama" && cfg_.provider != "custom";
     if (needs_key && key.empty()) {
-        ui_post([this, quoted] {
-            set_status(HudKind::Error, L"No API key set", quoted, L"Open Settings from the tray icon and add your key.", 8);
+        ui_post([this, id, quoted] {
+            session_card(id, HudKind::Error, L"No API key set", quoted, L"Open Settings from the tray icon and add your key.");
         });
         return;
     }
@@ -395,22 +496,23 @@ void App::handle_text(const std::string& text) {
     entry.model = cfg_.model;
 
     agent::RunHooks hooks;
-    hooks.cancel = &cancel_;
-    hooks.on_tool = [this, quoted](const std::string&, const std::string& summary) {
-        ui_post([this, quoted, summary] { set_status(HudKind::Running, L"Running", quoted, widen(summary)); });
+    hooks.cancel = &s->cancel;
+    hooks.on_tool = [this, id, quoted](const std::string&, const std::string& summary) {
+        ui_post([this, id, quoted, summary] { session_card(id, HudKind::Running, L"Running", quoted, widen(summary)); });
     };
     hooks.on_tool_result = [&entry](const std::string& summary, const std::string& res) { entry.tools.push_back({summary, res}); };
-    hooks.confirm = [this](const std::string& what) { return confirm_action(what); };
+    hooks.confirm = [this, id](const std::string& what) { return confirm_action(id, what); };
 
-    fg_.skills_text = skills::prompt_section(skills::load());
-    agent_->set_max_steps(cfg_.max_tool_steps);
-    auto result = agent_->run(*provider, text, fg_, hooks);
+    agent::RunContext ctx = s->ctx;
+    ctx.skills_text = skills::prompt_section(skills::load());
+    s->agent->set_max_steps(cfg_.max_tool_steps);
+    auto result = s->agent->run(*provider, text, ctx, hooks);
 
-    if (!result.ok && result.rate_limited && cfg_.fallback_to_local && cfg_.provider != "ollama") {
+    if (!result.ok && result.rate_limited && cfg_.fallback_to_local && cfg_.provider != "ollama" && !s->cancel) {
         log("rate limited by %s; falling back to local Ollama (%s)", cfg_.provider.c_str(), cfg_.local_model.c_str());
-        ui_post([this, quoted] { set_status(HudKind::Thinking, L"Rate limited - using local model...", quoted); });
+        ui_post([this, id, quoted] { session_card(id, HudKind::Thinking, L"Rate limited - using local model...", quoted); });
         auto local = agent::make_provider("ollama", cfg_.local_base_url, cfg_.local_model, "");
-        result = agent_->run(*local, text, fg_, hooks);
+        result = s->agent->run(*local, text, ctx, hooks);
         entry.provider = "ollama";
         entry.model = cfg_.local_model;
     }
@@ -425,12 +527,21 @@ void App::handle_text(const std::string& text) {
 
     if (result.ok) {
         std::wstring ans = widen(result.answer);
-        ui_post([this, quoted, ans] { set_status(HudKind::Done, L"Done", quoted, ans, cfg_.auto_hide_seconds + 2); });
-        if (cfg_.tts_enabled) speak(result.answer);
+        ui_post([this, s, id, quoted, ans] {
+            if (!sessions_.count(id)) return;
+            s->messages++;
+            s->last_answer = ans;
+            session_card(id, HudKind::Done, L"Done", quoted, ans);
+        });
+        if (cfg_.tts_enabled && !s->cancel) speak(result.answer);
     } else if (result.error != "cancelled") {
         std::wstring err = widen(result.error);
         std::wstring head = result.rate_limited ? L"Rate limit reached - try again shortly" : L"Something went wrong";
-        ui_post([this, quoted, err, head] { set_status(HudKind::Error, head, quoted, err, 9); });
+        ui_post([this, s, id, quoted, err, head] {
+            if (!sessions_.count(id)) return;
+            s->last_answer = err;
+            session_card(id, HudKind::Error, head, quoted, err);
+        });
     }
 }
 
@@ -451,19 +562,24 @@ void App::open_settings(bool first_run) {
 }
 
 void App::speak(const std::string& text) {
-    if (!speech_.tts_ready() || quitting_) return;
+    if (!speech_.tts_ready() || quitting_ || recorder_.recording()) return;
+    std::lock_guard<std::mutex> lk(tts_mu_);  // answers from different conversations are spoken one at a time
+    if (recorder_.recording() || quitting_) return;
     std::vector<float> audio;
     int rate = 0;
-    if (speech_.synthesize(text, cfg_.tts_speaker, (float)cfg_.tts_speed, audio, rate)) player_.play(audio, rate);
+    if (speech_.synthesize(text, cfg_.tts_speaker, (float)cfg_.tts_speed, audio, rate) && !recorder_.recording()) player_.play(audio, rate);
 }
 
 // Worker thread: ask the user on the UI thread and block for the answer (denied on timeout).
-bool App::confirm_action(const std::string& description) {
+// Confirmations from concurrent conversations are shown one at a time.
+bool App::confirm_action(int session_id, const std::string& description) {
+    std::lock_guard<std::mutex> lk(confirm_mu_);
     auto answer = std::make_shared<std::promise<bool>>();
     auto fut = answer->get_future();
-    ui_post([this, answer, description] {
+    ui_post([this, answer, description, session_id] {
         std::wstring what = widen(description);
-        set_status(HudKind::Info, L"Waiting for your confirmation", L"", what);
+        if (sessions_.count(session_id)) session_card(session_id, HudKind::Info, L"Waiting for your confirmation", L"", what);
+        else set_status(HudKind::Info, L"Waiting for your confirmation", L"", what);
         answer->set_value(show_confirm_dialog(inst_, what));
     });
     while (fut.wait_for(std::chrono::milliseconds(200)) != std::future_status::ready)
@@ -474,7 +590,7 @@ bool App::confirm_action(const std::string& description) {
 // ------------------------------------------------------------------------------------------ updates
 
 bool App::idle() const {
-    return !busy_ && !recorder_.recording() && !SettingsWindow::is_open() && !player_.playing();
+    return workers_ == 0 && !recorder_.recording() && !SettingsWindow::is_open() && !player_.playing();
 }
 
 void App::check_for_updates(bool manual, bool install_now) {

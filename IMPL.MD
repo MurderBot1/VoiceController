@@ -380,3 +380,10 @@ Backend values: `auto | cuda | directml | cpu`.
 
 ### Sidebar + Conversations (UI v2.1)
 The settings window now has a left sidebar with **Settings**, **Skills** and **Conversations** (plus the System/Light/Dark switch at its bottom). Every voice command is recorded to `conversations.json` (transcript, each tool step with its result, final answer or error, duration, provider/model; newest 200 kept, local only). The Conversations page lists them (green/red status dot) and shows the selected one in full; it refreshes live when a command finishes, and has "Clear history".
+
+### Multi-conversation HUD
+- The HUD is a **stack of cards**: one per conversation, plus short-lived toasts and the live "Listening" card. Cards persist until you click the **x** in their top-right corner, or after **one hour** of inactivity (then the conversation is torn down).
+- Every message starts its **own agent** (own context), so several run at once. Pressing record while no card is selected starts a new conversation.
+- **Reply:** click a card (it gets an accent outline and "Selected - hold the record button to reply"), then hold the record button; the recording continues that conversation's agent. Click the card again to deselect. A card that is still working can't be replied to.
+- Speech is serialised (one answer is spoken at a time, never while you are recording) and confirmation prompts are shown one at a time.
+- Dev builds only: `VoiceController.exe --say "text"` submits typed text to the running app (replies to the selected card), used for automated end-to-end tests.

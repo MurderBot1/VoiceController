@@ -13,6 +13,7 @@
 #include "audio/recorder.h"
 #include "audio/resample.h"
 #include "hw/backend_select.h"
+#include "install/installer.h"
 #include "hw/gpu_detect.h"
 #include "install/provision.h"
 #include "speech/speech_engine.h"
@@ -181,6 +182,18 @@ int cmd_bench(int argc, wchar_t** argv) {
     return 0;
 }
 
+int cmd_say(int argc, wchar_t** argv) {
+    if (!install::is_dev_build()) { out("--say is only available in development builds"); return 1; }
+    std::string text;
+    for (int i = 2; i < argc; ++i) text += (text.empty() ? "" : " ") + narrow(argv[i]);
+    HWND w = FindWindowW(L"VoiceControllerMain", nullptr);
+    if (!w || text.empty()) { out(w ? "usage: --say <text>" : "VoiceController is not running"); return 1; }
+    COPYDATASTRUCT cds{0x56434D53, (DWORD)text.size(), text.data()};
+    SendMessageW(w, WM_COPYDATA, 0, (LPARAM)&cds);
+    out("sent");
+    return 0;
+}
+
 int cmd_show_confirm() {
     bool allowed = show_confirm_dialog(GetModuleHandleW(nullptr), L"Run PowerShell:\nRemove-Item C:\\Temp\\old-logs -Recurse");
     out(allowed ? "ALLOWED" : "DENIED");
@@ -199,7 +212,9 @@ int run_cli(int argc, wchar_t** argv) {
     if (a == L"--tool") return cmd_tool(argc, argv);
     if (a == L"--bench") return cmd_bench(argc, argv);
     if (a == L"--show-confirm") return cmd_show_confirm();
+    if (a == L"--say") return cmd_say(argc, argv);
     if (a == L"--show-settings") return run_show_settings(argc, argv);
+    if (a == L"--show-hud") return run_show_hud(argc, argv);
     if (a == L"--ask") return cmd_ask(cli_config(argc, argv), argc, argv);
     return -1;
 }
