@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=VoiceController
+GenericName=Voice assistant
+Comment=Push-to-talk voice assistant with local speech recognition and text-to-speech
+Exec=voicecontroller
+Icon=voicecontroller
+Terminal=false
+Categories=AudioVideo;Utility;
+Keywords=voice;assistant;speech;dictation;stt;tts;
+StartupNotify=false
+StartupWMClass=voicecontroller
+X-GNOME-UsesNotifications=true

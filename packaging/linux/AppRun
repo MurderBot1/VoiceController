@@ -1,0 +1,16 @@
+#!/bin/sh
+# AppImage entry point for VoiceController (installed into the AppDir by packaging/linux/make_appimage.sh).
+# Sets up the bundled Qt libraries/plugins and then executes the Qt app, forwarding all arguments.
+HERE="$(dirname "$(readlink -f "$0")")"
+
+export PATH="$HERE/usr/bin:$PATH"
+export LD_LIBRARY_PATH="$HERE/usr/lib:$HERE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# linuxdeploy-plugin-qt normally deploys plugins to usr/plugins; accept usr/lib/qt6/plugins too.
+export QT_PLUGIN_PATH="$HERE/usr/plugins:$HERE/usr/lib/qt6/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+
+if [ -x "$HERE/usr/bin/voicecontroller" ]; then
+  exec "$HERE/usr/bin/voicecontroller" "$@"
+fi
+echo "VoiceController: executable not found in AppImage ($HERE/usr/bin/voicecontroller)" >&2
+exit 127

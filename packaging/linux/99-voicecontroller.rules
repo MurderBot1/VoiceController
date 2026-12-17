@@ -1,0 +1,10 @@
+# VoiceController evdev hotkey fallback (used on Wayland / X11-less sessions and for capture/replay).
+# Grants the user of the active local seat read access to /dev/input/event* devices through systemd-logind's
+# uaccess ACL, without adding the user to the "input" group.
+#
+# Install:
+#   sudo cp 99-voicecontroller.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules
+#   sudo udevadm trigger --subsystem-match=input
+# Then log out and back in (or replug input devices) so the ACL is applied.
+SUBSYSTEM=="input", KERNEL=="event*", TAG+="uaccess"
