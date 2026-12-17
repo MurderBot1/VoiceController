@@ -479,7 +479,10 @@ void HudOverlay::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     position_on_screen();
 #if defined(Q_OS_MACOS)
-    vc_mac_configure_hud_window(reinterpret_cast<void*>(winId()), true);
+    // winId() is an NSView* only on the Cocoa platform plugin; other plugins (offscreen in tests) return something
+    // else, so never hand it to AppKit unless the app is actually running on Cocoa.
+    if (QGuiApplication::platformName() == QStringLiteral("cocoa"))
+        vc_mac_configure_hud_window(reinterpret_cast<void*>(winId()), true);
 #endif
 #if defined(VC_HAVE_LAYER_SHELL) && defined(Q_OS_LINUX)
     // Wayland: when layer-shell-qt is available, put the HUD on the overlay layer (keeps it above tiled windows and
