@@ -1,0 +1,682 @@
+#include "core/assistant.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "agent/history.h"
+#include "agent/runner.h"
+#include "agent/skills.h"
+#include "core/frontend_ext.h"
+#include "core/services.h"
+#include "platform/process.h"
+#include "tools/plugins.h"
+#include "tools/registry.h"
+#include "util.h"
+#include "version.h"
+
+namespace vc::core {
+namespace {
+
+// Uses config.ptt_bindings when the Config has it (A01's config migration); otherwise the legacy ptt_button field.
+// Kept as a template so this file compiles both before and after A01 merges.
+template <class C>
+std::vector<platform::Binding> bindings_from_config(const C& c) {
+    if constexpr (requires { c.ptt_bindings; }) {
+        auto list = platform::Binding::parse_list(c.ptt_bindings);
+        for (auto& b : list) b.suppress = c.suppress_default_action;
+        return list;
+    } else {
+        std::vector<platform::Binding> list;
+        auto add = [&](int mouse_button) {
+            platform::Binding b;
+            b.kind = platform::Binding::Kind::Mouse;
+            b.mouse_button = mouse_button;  // 4 = x1 (Back), 5 = x2 (Forward)
+            b.suppress = c.suppress_default_action;
+            list.push_back(b);
+        };
+        if (c.ptt_button == "xbutton2") add(5);
+        else if (c.ptt_button == "both") { add(4); add(5); }
+        else add(4);
+        return list;
+    }
+}
+
+bool same_binding(const platform::Binding& a, const platform::Binding& b) {
+    return a.kind == b.kind && a.mouse_button == b.mouse_button && a.key == b.key && a.modifiers == b.modifiers;
+}
+
+}  // namespace
+
+struct Assistant::Impl {
+    // One conversation with its own agent (own context). Several run concurrently; each has a card in the HUD.
+    struct Session {
+        int id = 0;
+        std::unique_ptr<agent::Agent> agent;
+        agent::RunContext ctx;            // active window when the conversation started
+        std::atomic<bool> busy{false};    // transcribing or waiting for the agent
+        std::atomic<bool> cancel{false};
+        int messages = 0;                 // completed exchanges (UI thread)
+        std::string last_transcript, last_answer;  // UI thread
+    };
+
+    Impl(Frontend& f, Config& c) : ui(f), cfg(c), svc(services()) {
+        if (svc.make_speech) speech = svc.make_speech();
+        if (svc.make_audio_source) audio_source = svc.make_audio_source();
+        if (svc.make_audio_sink) audio_sink = svc.make_audio_sink();
+        if (svc.make_provisioner) provision = svc.make_provisioner();
+        if (svc.make_hotkeys) hotkeys = svc.make_hotkeys();
+        tools::register_builtin_tools(registry);
+        {   // plugin tools: JSON manifests in the tools folder (see docs/PLUGIN_TOOLS.md)
+            auto rep = plugins::load_into(registry);
+            for (auto& n : rep.loaded) log("plugin tool loaded: %s", n.c_str());
+            for (auto& [file, why] : rep.errors) log("plugin tool rejected (%s): %s", file.c_str(), why.c_str());
+        }
+        push_hotkey_bindings();
+    }
+
+    // ---- lifecycle
+
+    void start() {
+        if (quitting) return;
+        if (init_thread.joinable()) init_thread.join();
+        speech_ready = false;
+        { std::lock_guard<std::mutex> lk(backend_mu); backend_text.clear(); }
+        ui.speech_status(false, "");
+
+        hardware = svc.detect_hardware ? svc.detect_hardware() : HardwareInfo{};
+        log("hardware: %s", describe_hardware(hardware).c_str());
+
+        // Backends that failed on an older app version get a fresh chance after an update.
+        if (cfg.failed_backends_app_version != std::string(VC_VERSION_STRING)) {
+            cfg.failed_backends.clear();
+            cfg.failed_backends_app_version = VC_VERSION_STRING;
+            save_config();
+        }
+
+        start_hotkeys();
+
+        bool components = provision && provision->pack_installed(Backend::Cpu) && provision->stt_installed() &&
+                          provision->tts_installed();
+        if (cfg.setup_completed && components) {
+            if (svc.host.launched_for_update)
+                ui.toast(CardKind::Info, "Updated to v" + std::string(VC_VERSION_STRING), "Loading speech models...", 4);
+            else
+                ui.toast(CardKind::Info, "VoiceController is running", "Loading speech models...", 3);
+            init_speech_async();
+            return;
+        }
+
+        // Not set up yet (or something was deleted): download components with the front end's progress window.
+        auto chain = plan_backends(hardware, cfg);
+        if (svc.host.setup_progress) {
+            svc.host.setup_progress(chain, [this](bool ok, std::vector<Backend> unavailable) {
+                if (!ok || quitting) return;
+                for (Backend b : unavailable) cfg.failed_backends.push_back(backend_name(b));
+                save_config();
+                init_speech_async();
+                if (!cfg.setup_completed) ui.open_settings(true);
+            });
+            return;
+        }
+        // No progress UI available: provision silently in the background, then continue.
+        init_speech_async();
+        if (!cfg.setup_completed) ui.open_settings(true);
+    }
+
+    void shutdown() {
+        if (shut_down) return;
+        shut_down = true;
+        quitting = true;
+        if (hotkeys) hotkeys->stop();
+        if (audio_sink) audio_sink->stop();
+        if (audio_source && audio_source->recording()) audio_source->stop();
+        if (init_thread.joinable()) init_thread.join();
+        for (auto& [id, s] : sessions) s->cancel = true;
+        for (int i = 0; i < 100 && workers > 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+
+    void apply_config() {
+        if (audio_sink && !cfg.tts_enabled) audio_sink->stop();
+        push_hotkey_bindings();
+    }
+
+    void save_config() {
+        if (svc.save_config) svc.save_config(cfg);
+    }
+
+    void push_hotkey_bindings() {
+        if (hotkeys) hotkeys->set_bindings(bindings_from_config(cfg));
+    }
+
+    void start_hotkeys() {
+        if (!hotkeys || hotkeys_started) return;
+        std::string err;
+        if (!hotkeys->start([this](bool down, const platform::Binding& which) { ptt_event(down, which); }, &err)) {
+            log("hotkey listener failed to start: %s", err.c_str());
+            if (svc.host.hook_failed) svc.host.hook_failed();
+            ui.toast(CardKind::Error, "Mouse hook failed", "Push-to-talk is unavailable.", 6);
+            return;
+        }
+        hotkeys_started = true;
+    }
+
+    // ---- input (any thread -> UI thread)
+
+    void ptt_event(bool down, const platform::Binding& which) {
+        ui.post([this, down, which] { on_ptt(down, which); });
+    }
+
+    void on_ptt(bool down, const platform::Binding& which) {
+        if (down) {
+            if (audio_sink) audio_sink->stop();  // barge-in: pressing the button interrupts speech
+            if (audio_source && audio_source->recording()) return;
+            if (!speech_ready) {
+                ui.toast(CardKind::Info, "Still loading speech models...", "Try again in a moment.", 2.5);
+                return;
+            }
+            // A selected, idle conversation makes this recording a reply to it; otherwise it starts a new conversation.
+            target_session = 0;
+            std::string reply_hint;
+            int sel = ui.selected_card();
+            if (sel > 0) {
+                auto it = sessions.find(sel);
+                if (it != sessions.end()) {
+                    if (it->second->busy) {
+                        ui.toast(CardKind::Info, "That conversation is still working",
+                                 "Wait for its answer, or click it again to deselect and start a new message.", 4);
+                        return;
+                    }
+                    target_session = sel;
+                    reply_hint = "Replying to " + it->second->last_transcript;
+                }
+            }
+            std::string err;
+            if (!audio_source || !audio_source->start(&err)) {
+                ui.toast(CardKind::Error, "Microphone error", err, 6);
+                return;
+            }
+            capture_foreground();
+            press_time = std::chrono::steady_clock::now();
+            press_binding = which;
+            ui.set_recording(true);
+            ui.show_listening(reply_hint);
+            return;
+        }
+        if (!audio_source || !audio_source->recording() || !same_binding(which, press_binding)) return;
+        double held_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - press_time).count();
+        auto samples = audio_source->stop();
+        log("PTT released after %.0f ms, captured %.2f s of audio", held_ms, samples.size() / 16000.0);
+        ui.set_recording(false);
+        ui.hide_listening();
+        if (held_ms < cfg.min_hold_ms) {
+            // The click was swallowed; give the app the side-button click it would have had.
+            if (cfg.suppress_default_action && hotkeys) hotkeys->replay(which);
+            return;
+        }
+        process_clip(std::move(samples));
+    }
+
+    void process_clip(std::vector<float> samples) {
+        if (cfg.debug_save_audio && svc.save_audio) svc.save_audio(samples, AudioSource::kSampleRate);
+        if (samples.size() < (size_t)(AudioSource::kSampleRate / 5)) return;  // < 0.2 s of audio
+
+        bool is_reply = false;
+        auto s = begin_session(&is_reply);
+        session_card(s->id, CardKind::Transcribing, "Transcribing...", is_reply ? s->last_transcript : "",
+                     is_reply ? "Your reply" : "");
+
+        ++workers;
+        std::thread([this, s, is_reply, samples = std::move(samples)] {
+            init_worker_thread();
+            auto t0 = std::chrono::steady_clock::now();
+            std::string text = speech ? speech->transcribe(samples) : std::string();
+            auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+            log("STT %lld ms: \"%s\"", (long long)ms, text.c_str());
+            if (text.empty()) {
+                ui.post([this, s, is_reply] {
+                    s->busy = false;
+                    if (!sessions.count(s->id)) return;
+                    if (is_reply) {  // keep the conversation as it was
+                        session_card(s->id, CardKind::Done, "Didn't catch that - try again", s->last_transcript,
+                                     s->last_answer);
+                    } else {
+                        dismiss(s->id);
+                        ui.toast(CardKind::Info, "Didn't catch that", "No speech detected.", 2.5);
+                    }
+                });
+            } else {
+                handle_text(s, text);
+            }
+            s->busy = false;
+            --workers;
+        }).detach();
+    }
+
+    // Picks the conversation for a new message: the reply target chosen at record time, or a brand-new conversation with
+    // its own agent (and therefore its own context). Marks it busy and consumes the card selection.
+    std::shared_ptr<Session> begin_session(bool* is_reply) {
+        std::shared_ptr<Session> s;
+        if (target_session) {
+            auto it = sessions.find(target_session);
+            if (it != sessions.end()) s = it->second;
+        }
+        *is_reply = s != nullptr;
+        if (!s) {
+            s = std::make_shared<Session>();
+            s->id = ++next_session_id;
+            s->agent = std::make_unique<agent::Agent>(cfg.max_tool_steps, registry);
+            s->ctx = foreground;
+            sessions[s->id] = s;
+        }
+        target_session = 0;
+        set_selected_card(0);  // the selection has been used
+        s->busy = true;
+        s->cancel = false;
+        return s;
+    }
+
+    void capture_foreground() {
+        foreground = svc.capture_foreground ? svc.capture_foreground() : agent::RunContext{};
+    }
+
+    void submit_text(const std::string& text) {
+        int sel = ui.selected_card();
+        target_session = 0;
+        if (sel > 0) {
+            auto it = sessions.find(sel);
+            if (it != sessions.end() && !it->second->busy) target_session = sel;
+        }
+        capture_foreground();
+        bool is_reply = false;
+        auto s = begin_session(&is_reply);
+        session_card(s->id, CardKind::Thinking, "Thinking...", "", is_reply ? "Your reply" : "");
+        ++workers;
+        std::thread([this, s, text] {
+            init_worker_thread();
+            handle_text(s, text);
+            s->busy = false;
+            --workers;
+        }).detach();
+    }
+
+    // UI thread: show/update the card of a conversation (ignored once it has been dismissed).
+    void session_card(int id, CardKind kind, const std::string& status, const std::string& transcript = "",
+                      const std::string& detail = "") {
+        auto it = sessions.find(id);
+        if (it == sessions.end()) return;
+        Card c;
+        c.id = id;
+        c.kind = kind;
+        c.status = status;
+        c.transcript = transcript;
+        c.detail = detail;
+        c.messages = it->second->messages;
+        ui.show_card(c);
+    }
+
+    void set_selected_card(int id) {
+        if (auto* host = dynamic_cast<SelectionHost*>(&ui)) {
+            host->set_selected_card(id);
+        } else if (id == 0) {
+            ui.clear_selection();
+        }
+    }
+
+    void dismiss(int card_id) {
+        auto it = sessions.find(card_id);
+        if (it != sessions.end()) {
+            int speaking_id = speaking_session.load();
+            it->second->cancel = true;  // stops its agent loop / pending HTTP request
+            log("conversation %d dismissed (speaking now: %d)", card_id, speaking_id);
+            if (speaking_id == card_id && audio_sink) audio_sink->stop();  // stop its voice right away
+            sessions.erase(it);
+        }
+        ui.remove_card(card_id);
+        if (ui.selected_card() == card_id) set_selected_card(0);
+    }
+
+    void select(int card_id) {
+        if (!sessions.count(card_id)) return;
+        int next = ui.selected_card() == card_id ? 0 : card_id;
+        if (auto* host = dynamic_cast<SelectionHost*>(&ui)) {
+            host->set_selected_card(next);
+        } else if (next == 0) {
+            ui.clear_selection();
+        }
+    }
+
+    // Worker thread: transcript -> AI agent (tool-calling loop) -> card + spoken answer. One agent per conversation.
+    void handle_text(std::shared_ptr<Session> s, const std::string& text) {
+        const int id = s->id;
+        std::string quoted = "“" + text + "”";
+        ui.post([this, s, id, quoted] {
+            if (!sessions.count(id)) return;
+            s->last_transcript = quoted;
+            session_card(id, CardKind::Thinking, "Thinking...", quoted);
+        });
+
+        std::string key = svc.get_key ? svc.get_key(cfg.provider) : std::string();
+        bool needs_key = cfg.provider != "ollama" && cfg.provider != "custom";
+        if (needs_key && key.empty()) {
+            ui.post([this, id, quoted] {
+                session_card(id, CardKind::Error, "No API key set", quoted,
+                             "Open Settings from the tray icon and add your key.");
+            });
+            return;
+        }
+        std::unique_ptr<agent::Provider> provider;
+        if (svc.make_provider) provider = svc.make_provider(cfg.provider, cfg.base_url, cfg.model, key);
+        if (!provider) {
+            ui.post([this, id, quoted] {
+                session_card(id, CardKind::Error, "Something went wrong", quoted, "No AI provider is configured.");
+            });
+            return;
+        }
+
+        auto started = std::chrono::steady_clock::now();
+        history::Entry entry;
+        entry.transcript = text;
+        entry.provider = cfg.provider;
+        entry.model = cfg.model;
+
+        agent::RunHooks hooks;
+        hooks.cancel = &s->cancel;
+        hooks.on_tool = [this, id, quoted](const std::string&, const std::string& summary) {
+            ui.post([this, id, quoted, summary] { session_card(id, CardKind::Running, "Running", quoted, summary); });
+        };
+        hooks.on_tool_result = [&entry](const std::string& summary, const std::string& res) {
+            entry.tools.push_back({summary, res});
+        };
+        hooks.confirm = [this, id](const std::string& what) { return confirm_action(id, what); };
+
+        agent::RunContext ctx = s->ctx;
+        ctx.skills_text = skills::prompt_section(skills::load());
+        s->agent->set_max_steps(cfg.max_tool_steps);
+        auto result = s->agent->run(*provider, text, ctx, hooks);
+
+        if (!result.ok && result.rate_limited && cfg.fallback_to_local && cfg.provider != "ollama" && !s->cancel) {
+            log("rate limited by %s; falling back to local Ollama (%s)", cfg.provider.c_str(), cfg.local_model.c_str());
+            ui.post([this, id, quoted] {
+                session_card(id, CardKind::Thinking, "Rate limited - using local model...", quoted);
+            });
+            std::unique_ptr<agent::Provider> local;
+            if (svc.make_provider) local = svc.make_provider("ollama", cfg.local_base_url, cfg.local_model, "");
+            if (local) {
+                result = s->agent->run(*local, text, ctx, hooks);
+                entry.provider = "ollama";
+                entry.model = cfg.local_model;
+            }
+        }
+
+        if (result.error != "cancelled") {  // remember the exchange for the Conversations screen
+            entry.duration_ms = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now() - started)
+                                    .count();
+            entry.answer = result.ok ? result.answer : "";
+            entry.error = result.ok ? "" : (result.error.empty() ? "The request failed" : result.error);
+            history::add(entry);
+            if (svc.host.history_changed) ui.post([this] { if (svc.host.history_changed) svc.host.history_changed(); });
+        }
+
+        if (result.ok) {
+            std::string ans = result.answer;
+            ui.post([this, s, id, quoted, ans] {
+                if (!sessions.count(id)) return;
+                s->messages++;
+                s->last_answer = ans;
+                session_card(id, CardKind::Done, "Done", quoted, ans);
+            });
+            if (cfg.tts_enabled && !s->cancel) speak(result.answer, s);
+        } else if (result.error != "cancelled") {
+            std::string err = result.error;
+            std::string head = result.rate_limited ? "Rate limit reached - try again shortly" : "Something went wrong";
+            ui.post([this, s, id, quoted, err, head] {
+                if (!sessions.count(id)) return;
+                s->last_answer = err;
+                session_card(id, CardKind::Error, head, quoted, err);
+            });
+        }
+    }
+
+    void speak(const std::string& text, const std::shared_ptr<Session>& s) {
+        if (!speech || !audio_sink) return;
+        if (!speech->tts_ready() || quitting || (audio_source && audio_source->recording()) || s->cancel) return;
+        std::lock_guard<std::mutex> lk(tts_mu);  // answers from different conversations are spoken one at a time
+        if ((audio_source && audio_source->recording()) || quitting || s->cancel) return;  // dismissed/recording while waiting
+        std::vector<float> audio;
+        int rate = 0;
+        if (!speech->synthesize(text, cfg.tts_speaker, (float)cfg.tts_speed, audio, rate)) return;
+        if ((audio_source && audio_source->recording()) || s->cancel) return;
+        speaking_session = s->id;
+        log("TTS playback started for conversation %d (%.1f s of audio)", s->id, audio.size() / (double)rate);
+        audio_sink->play(audio, rate, &s->cancel);  // ends early if the card is dismissed
+        speaking_session = 0;
+        log("TTS playback ended for conversation %d (dismissed=%d)", s->id, s->cancel.load() ? 1 : 0);
+    }
+
+    // Worker thread: ask the user on the UI thread and block for the answer (denied on timeout).
+    // Confirmations from concurrent conversations are shown one at a time.
+    bool confirm_action(int session_id, const std::string& description) {
+        std::lock_guard<std::mutex> lk(confirm_mu);
+        if (quitting) return false;
+        ui.post([this, session_id, description] {
+            if (sessions.count(session_id))
+                session_card(session_id, CardKind::Info, "Waiting for your confirmation", "", description);
+            else
+                ui.toast(CardKind::Info, "Waiting for your confirmation", description, 0);
+        });
+        return ui.confirm(description);
+    }
+
+    // ---- speech init
+
+    void init_speech_async() {
+        if (init_thread.joinable()) init_thread.join();
+        init_thread = std::thread([this] {
+            init_worker_thread();
+
+            // A crash while a GPU backend was initialising leaves a marker: treat that backend as failed.
+            if (!cfg.backend_attempt.empty()) {
+                log("previous launch died while starting backend '%s'; marking it failed", cfg.backend_attempt.c_str());
+                cfg.failed_backends.push_back(cfg.backend_attempt);
+                cfg.backend_attempt.clear();
+                save_config();
+            }
+            auto chain = plan_backends(hardware, cfg);
+
+            // Repair/refresh: fetch any missing runtime pack or model (silent when everything is already present).
+            std::atomic<bool> never{false};
+            EnsureOutcome ens;
+            if (provision) {
+                ens = provision->ensure_all(chain, [this](const std::string& what, double f) {
+                    char pct[32] = "";
+                    if (f >= 0) snprintf(pct, sizeof(pct), "  %.0f%%", f * 100);
+                    std::string w = what + pct;
+                    ui.post([this, w] { ui.toast(CardKind::Info, "Setting up speech", w, 0); });
+                }, &quitting, &never);
+            } else {
+                ens.ok = true;
+            }
+            for (Backend b : ens.unavailable) {
+                cfg.failed_backends.push_back(backend_name(b));
+                chain = plan_backends(hardware, cfg);
+            }
+
+            chain = plan_backends(hardware, cfg);
+            run_benchmarks_if_needed(chain);
+            chain = order_by_bench(chain, cfg);
+
+            Backend first = chain.empty() ? Backend::Cpu : chain.front();
+            if (provision) {
+                for (Backend b : chain)
+                    if (provision->pack_installed(b)) { first = b; break; }
+            }
+            if (first != Backend::Cpu) { cfg.backend_attempt = backend_name(first); save_config(); }
+
+            SpeechInitResult r;
+            if (speech) r = speech->init(chain, cfg.tts_enabled);
+            else r.error = "speech engine unavailable";
+
+            for (Backend b : r.newly_failed) cfg.failed_backends.push_back(backend_name(b));
+            cfg.backend_attempt.clear();
+            if (r.ok) cfg.last_backend = backend_name(r.backend);
+            save_config();
+
+            if (r.needs_restart && !quitting) {
+                log("backend failed after load; relaunching to try the next one");
+                ui.post([this] { if (svc.host.relaunch) svc.host.relaunch(); });
+                return;
+            }
+            ui.post([this, r] {
+                if (quitting) return;
+                if (!r.ok) {
+                    ui.speech_status(false, "unavailable");
+                    ui.toast(CardKind::Error, "Speech engine failed", r.error + " - use tray > Repair downloads", 10);
+                    return;
+                }
+                speech_ready = true;
+                log("APP READY: backend=%s", backend_name(r.backend));
+                std::string gpu = hardware.best() ? hardware.best()->name : "";
+                std::string text = std::string("Parakeet STT on ") + backend_label(r.backend);
+                if (r.backend != Backend::Cpu && !gpu.empty()) text += " (" + gpu + ")";
+                { std::lock_guard<std::mutex> lk(backend_mu); backend_text = text; }
+                ui.speech_status(true, text);
+                ui.toast(CardKind::Info, "Ready", "Hold the mouse side button and speak.  " + text, 4);
+            });
+        });
+    }
+
+    // Auto mode only: measure each candidate backend once (in a child process, so a crashing GPU driver cannot take the
+    // app down and so each gets a clean runtime) and remember the results for this hardware + app version.
+    void run_benchmarks_if_needed(const std::vector<Backend>& chain) {
+        if (cfg.backend_override != "auto") return;
+        bool has_gpu_candidate = false;
+        for (Backend b : chain)
+            if (b != Backend::Cpu && provision && provision->pack_installed(b)) has_gpu_candidate = true;
+        if (!has_gpu_candidate) return;
+
+        // speed depends on hardware + runtime, not the app version
+        std::string key = (hardware.best() ? hardware.best()->name : std::string("none")) + "|sherpa-" +
+                          (provision ? provision->runtime_version() : std::string("2.0.4"));
+        if (cfg.bench_key == key && cfg.bench_ms.count("cpu")) return;
+
+        ui.post([this] {
+            ui.toast(CardKind::Info, "Optimizing for your hardware",
+                     "One-time speed test of the available speech engines...", 0);
+        });
+        cfg.bench_ms.clear();
+        cfg.bench_key = key;
+        std::vector<Backend> todo;
+        for (Backend b : chain)
+            if (b != Backend::Cpu && provision && provision->pack_installed(b)) todo.push_back(b);
+        todo.push_back(Backend::Cpu);
+        for (Backend b : todo) {
+            if (quitting) return;
+            platform::ProcessOptions opts;
+            opts.timeout_ms = 120000;
+            opts.max_output = 400;
+            platform::ProcessResult r;
+            if (svc.run_process)
+                r = svc.run_process({narrow(exe_path().wstring()), "--bench", backend_name(b)}, opts);
+            auto pos = r.output.find("BENCH_MS ");
+            if (pos != std::string::npos) {
+                double ms = atof(r.output.c_str() + pos + 9);
+                cfg.bench_ms[backend_name(b)] = ms;
+                log("benchmark %s: %.0f ms", backend_name(b), ms);
+            } else {
+                log("benchmark %s failed (%s): %s", backend_name(b), r.timed_out ? "timeout" : "error",
+                    r.output.c_str());
+                if (b != Backend::Cpu) cfg.failed_backends.push_back(backend_name(b));
+            }
+        }
+        save_config();
+    }
+
+    // ---- helpers
+
+    float mic_level() const { return audio_source ? audio_source->level() : 0.f; }
+
+    bool idle() const {
+        return workers.load() == 0 && !(audio_source && audio_source->recording()) &&
+               !(audio_sink && audio_sink->playing());
+    }
+
+    std::string get_backend_text() const {
+        std::lock_guard<std::mutex> lk(backend_mu);
+        return backend_text;
+    }
+
+    Frontend& ui;
+    Config& cfg;
+    Services svc;
+
+    std::unique_ptr<SpeechBackend> speech;
+    std::unique_ptr<AudioSource> audio_source;
+    std::unique_ptr<AudioSink> audio_sink;
+    std::unique_ptr<Provisioner> provision;
+    std::unique_ptr<platform::HotkeyListener> hotkeys;
+    bool hotkeys_started = false;
+    bool shut_down = false;
+
+    tools::Registry registry;
+    HardwareInfo hardware;
+
+    std::thread init_thread;
+    std::atomic<bool> speech_ready{false};
+    std::atomic<bool> quitting{false};
+    mutable std::mutex backend_mu;
+    std::string backend_text;
+
+    std::map<int, std::shared_ptr<Session>> sessions;  // UI thread only
+    int next_session_id = 0;
+    int target_session = 0;       // conversation the current recording replies to (0 = new)
+    std::atomic<int> workers{0};  // running conversation threads
+    std::mutex tts_mu, confirm_mu;
+    std::atomic<int> speaking_session{0};  // conversation whose answer is being spoken right now
+    agent::RunContext foreground;
+    std::chrono::steady_clock::time_point press_time;
+    platform::Binding press_binding;
+};
+
+Assistant::Assistant(Frontend& ui, Config& cfg) : impl_(std::make_unique<Impl>(ui, cfg)) {}
+
+Assistant::~Assistant() {
+    if (impl_) impl_->shutdown();
+}
+
+void Assistant::start() { impl_->start(); }
+
+void Assistant::shutdown() { impl_->shutdown(); }
+
+void Assistant::apply_config() { impl_->apply_config(); }
+
+void Assistant::ptt_event(bool down, const platform::Binding& which) { impl_->ptt_event(down, which); }
+
+void Assistant::dismiss(int card_id) { impl_->dismiss(card_id); }
+
+void Assistant::select(int card_id) { impl_->select(card_id); }
+
+void Assistant::submit_text(const std::string& text) { impl_->submit_text(text); }
+
+float Assistant::mic_level() const { return impl_->mic_level(); }
+
+bool Assistant::idle() const { return impl_->idle(); }
+
+bool Assistant::speech_ready() const { return impl_->speech_ready.load(); }
+
+std::string Assistant::backend_text() const { return impl_->get_backend_text(); }
+
+tools::Registry& Assistant::registry() { return impl_->registry; }
+
+platform::HotkeyListener& Assistant::hotkeys() { return *impl_->hotkeys; }
+
+}  // namespace vc::core
