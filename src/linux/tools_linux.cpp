@@ -616,7 +616,7 @@ void register_unix_system_tools(Registry& r) {
     r.add({"get_volume", "Get the current system volume and mute state.", schema_object(json::object()), Tier::Safe,
            [](const json&) -> std::string {
                VolumeBackend b = linux_volume_backend();
-               if (b == VolumeBackend::None) return kNoVolumeTool;
+               if (b == VolumeBackend::Unknown) return kNoVolumeTool;
                auto st = linux_read_volume(b);
                return st.ok ? volume_status_text(st) : "Error: no audio output device";
            },
@@ -628,7 +628,7 @@ void register_unix_system_tools(Registry& r) {
            Tier::Safe,
            [](const json& a) -> std::string {
                VolumeBackend b = linux_volume_backend();
-               if (b == VolumeBackend::None) return kNoVolumeTool;
+               if (b == VolumeBackend::Unknown) return kNoVolumeTool;
                auto cur = linux_read_volume(b);
                if (!cur.ok) return "Error: no audio output device";
                double target = cur.percent;
@@ -655,7 +655,7 @@ void register_unix_system_tools(Registry& r) {
            Tier::Safe,
            [](const json& a) -> std::string {
                VolumeBackend b = linux_volume_backend();
-               if (b == VolumeBackend::None) return kNoVolumeTool;
+               if (b == VolumeBackend::Unknown) return kNoVolumeTool;
                auto cur = linux_read_volume(b);
                if (!cur.ok) return "Error: no audio output device";
                std::string act = a.value("action", "toggle");

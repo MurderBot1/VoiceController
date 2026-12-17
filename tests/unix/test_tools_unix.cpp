@@ -139,8 +139,8 @@ TEST(unix_detect_session) {
     CHECK(detect_session("", "wayland", "") == Session::WaylandDesktop);
     CHECK(detect_session("", "", ":0") == Session::X11Desktop);
     CHECK(detect_session("", "x11", "") == Session::X11Desktop);
-    CHECK(detect_session("", "", "") == Session::None);
-    CHECK(detect_session("", "tty", "") == Session::None);
+    CHECK(detect_session("", "", "") == Session::NoSession);
+    CHECK(detect_session("", "tty", "") == Session::NoSession);
     // WAYLAND_DISPLAY wins over a leftover DISPLAY (XWayland).
     CHECK(detect_session("wayland-1", "x11", ":0") == Session::WaylandDesktop);
 }
@@ -235,7 +235,7 @@ TEST(unix_volume_backend_and_parsers) {
     CHECK(choose_volume_backend(true, true, true) == VolumeBackend::Wpctl);
     CHECK(choose_volume_backend(false, true, true) == VolumeBackend::Pactl);
     CHECK(choose_volume_backend(false, false, true) == VolumeBackend::Amixer);
-    CHECK(choose_volume_backend(false, false, false) == VolumeBackend::None);
+    CHECK(choose_volume_backend(false, false, false) == VolumeBackend::Unknown);
 
     VolumeState st = parse_wpctl_volume("Volume: 0.42\n");
     CHECK(st.ok && st.percent == 42 && !st.muted);
@@ -275,7 +275,7 @@ TEST(unix_volume_argv_builders) {
     CHECK(has(a, "get-sink-volume") && has(a, "@DEFAULT_SINK@"));
     a = build_volume_get(VolumeBackend::Amixer);
     CHECK(a == (Argv{"amixer", "get", "Master"}));
-    CHECK(build_volume_get(VolumeBackend::None).empty());
+    CHECK(build_volume_get(VolumeBackend::Unknown).empty());
 
     a = build_volume_get_mute(VolumeBackend::Pactl);
     CHECK(a == (Argv{"pactl", "get-sink-mute", "@DEFAULT_SINK@"}));
@@ -288,14 +288,14 @@ TEST(unix_volume_argv_builders) {
     CHECK(a == (Argv{"pactl", "set-sink-volume", "@DEFAULT_SINK@", "30%"}));
     a = build_volume_set(VolumeBackend::Amixer, -5);
     CHECK(a == (Argv{"amixer", "-q", "set", "Master", "0%"}));
-    CHECK(build_volume_set(VolumeBackend::None, 50).empty());
+    CHECK(build_volume_set(VolumeBackend::Unknown, 50).empty());
 
     CHECK(build_volume_mute(VolumeBackend::Wpctl, true) == (Argv{"wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1"}));
     CHECK(build_volume_mute(VolumeBackend::Wpctl, false) == (Argv{"wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"}));
     CHECK(build_volume_mute(VolumeBackend::Pactl, true) == (Argv{"pactl", "set-sink-mute", "@DEFAULT_SINK@", "1"}));
     CHECK(build_volume_mute(VolumeBackend::Amixer, true) == (Argv{"amixer", "-q", "set", "Master", "mute"}));
     CHECK(build_volume_mute(VolumeBackend::Amixer, false) == (Argv{"amixer", "-q", "set", "Master", "unmute"}));
-    CHECK(build_volume_mute(VolumeBackend::None, true).empty());
+    CHECK(build_volume_mute(VolumeBackend::Unknown, true).empty());
 
     CHECK(volume_status_text({40, false, true}) == "Volume is 40%");
     CHECK(volume_status_text({0, true, true}) == "Volume is 0% (muted)");
@@ -320,12 +320,12 @@ TEST(unix_clipboard_backends_and_argv) {
     CHECK(choose_clipboard_backend(true, false, true, true) == ClipboardBackend::Xclip);
     CHECK(choose_clipboard_backend(false, false, false, true) == ClipboardBackend::Xsel);
     CHECK(choose_clipboard_backend(false, true, false, false) == ClipboardBackend::Wl);
-    CHECK(choose_clipboard_backend(false, false, false, false) == ClipboardBackend::None);
+    CHECK(choose_clipboard_backend(false, false, false, false) == ClipboardBackend::Unknown);
 
     CHECK(build_clipboard_get(ClipboardBackend::Wl) == (Argv{"wl-paste", "--no-newline"}));
     CHECK(build_clipboard_get(ClipboardBackend::Xclip) == (Argv{"xclip", "-selection", "clipboard", "-o"}));
     CHECK(build_clipboard_get(ClipboardBackend::Xsel) == (Argv{"xsel", "--clipboard", "--output"}));
-    CHECK(build_clipboard_get(ClipboardBackend::None).empty());
+    CHECK(build_clipboard_get(ClipboardBackend::Unknown).empty());
     // Set commands redirect streams via a constant shell script; user text goes over stdin, never in argv.
     Argv a = build_clipboard_set(ClipboardBackend::Wl);
     CHECK(a.size() == 3 && a[0] == "sh" && a[1] == "-c" && a[2].find("wl-copy") != std::string::npos);
@@ -333,7 +333,7 @@ TEST(unix_clipboard_backends_and_argv) {
     CHECK(a.size() == 3 && a[2].find("xclip -selection clipboard") != std::string::npos);
     a = build_clipboard_set(ClipboardBackend::Xsel);
     CHECK(a.size() == 3 && a[2].find("xsel --clipboard --input") != std::string::npos);
-    CHECK(build_clipboard_set(ClipboardBackend::None).empty());
+    CHECK(build_clipboard_set(ClipboardBackend::Unknown).empty());
 }
 
 TEST(unix_x11_key_names) {

@@ -7,9 +7,13 @@
 #include <string>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "tools/registry.h"
 
 namespace vc::tools::uniximpl {
+
+using json = nlohmann::json;
 
 using Argv = std::vector<std::string>;
 
@@ -38,7 +42,7 @@ std::string trim_nl(std::string s);
 Argv build_detached(const std::string& program, const std::vector<std::string>& args = {});
 
 // Desktop session detection.
-enum class Session { None, X11Desktop, WaylandDesktop };
+enum class Session { NoSession, X11Desktop, WaylandDesktop };
 Session detect_session(const std::string& wayland_display, const std::string& session_type, const std::string& display);
 Session current_session();
 
@@ -63,7 +67,7 @@ struct ScrollSpec {
 ScrollSpec parse_scroll(const json& args);
 
 // Volume backends.
-enum class VolumeBackend { None, Wpctl, Pactl, Amixer };
+enum class VolumeBackend { Unknown, Wpctl, Pactl, Amixer };
 VolumeBackend choose_volume_backend(bool wpctl, bool pactl, bool amixer);
 struct VolumeState {
     int percent = 0;
@@ -85,7 +89,7 @@ std::string playerctl_verb(const std::string& action);
 std::string x11_media_keysym(const std::string& action);
 
 // Clipboard backends (Linux).
-enum class ClipboardBackend { None, Wl, Xclip, Xsel };
+enum class ClipboardBackend { Unknown, Wl, Xclip, Xsel };
 ClipboardBackend choose_clipboard_backend(bool wayland, bool wl, bool xclip, bool xsel);
 Argv build_clipboard_get(ClipboardBackend b);
 Argv build_clipboard_set(ClipboardBackend b);

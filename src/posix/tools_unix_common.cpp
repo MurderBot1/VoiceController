@@ -86,7 +86,7 @@ Session detect_session(const std::string& wayland_display, const std::string& se
     std::string st = to_lower(trim(session_type));
     if (st == "wayland") return Session::WaylandDesktop;
     if (!display.empty() || st == "x11") return Session::X11Desktop;
-    return Session::None;
+    return Session::NoSession;
 }
 
 Session current_session() {
@@ -217,7 +217,7 @@ VolumeBackend choose_volume_backend(bool wpctl, bool pactl, bool amixer) {
     if (wpctl) return VolumeBackend::Wpctl;
     if (pactl) return VolumeBackend::Pactl;
     if (amixer) return VolumeBackend::Amixer;
-    return VolumeBackend::None;
+    return VolumeBackend::Unknown;
 }
 
 VolumeState parse_wpctl_volume(const std::string& out) {
@@ -338,7 +338,7 @@ ClipboardBackend choose_clipboard_backend(bool wayland, bool wl, bool xclip, boo
     if (xclip) return ClipboardBackend::Xclip;
     if (xsel) return ClipboardBackend::Xsel;
     if (wl) return ClipboardBackend::Wl;
-    return ClipboardBackend::None;
+    return ClipboardBackend::Unknown;
 }
 
 Argv build_clipboard_get(ClipboardBackend b) {
@@ -662,7 +662,7 @@ std::string get_clipboard_text() {
     bool wayland = current_session() == Session::WaylandDesktop;
     ClipboardBackend b = choose_clipboard_backend(wayland, command_on_path("wl-paste"), command_on_path("xclip"),
                                                   command_on_path("xsel"));
-    if (b == ClipboardBackend::None) return "Error: no clipboard tool found (install wl-clipboard or xclip)";
+    if (b == ClipboardBackend::Unknown) return "Error: no clipboard tool found (install wl-clipboard or xclip)";
     auto r = run(build_clipboard_get(b));
     if (!r.ok()) return "The clipboard has no text";
     out = r.output;
@@ -677,7 +677,7 @@ std::string set_clipboard_text(const std::string& text) {
     bool wayland = current_session() == Session::WaylandDesktop;
     ClipboardBackend b = choose_clipboard_backend(wayland, command_on_path("wl-copy"), command_on_path("xclip"),
                                                   command_on_path("xsel"));
-    if (b == ClipboardBackend::None) return "Error: no clipboard tool found (install wl-clipboard or xclip)";
+    if (b == ClipboardBackend::Unknown) return "Error: no clipboard tool found (install wl-clipboard or xclip)";
     return run(build_clipboard_set(b), text, 8000).ok() ? "Copied to the clipboard" : "Error: could not write the clipboard";
 #endif
 }
