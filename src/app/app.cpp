@@ -191,6 +191,7 @@ void App::init_speech_async() {
                 return;
             }
             speech_ready_ = true;
+            log("APP READY: backend=%s", backend_name(r.backend));
             std::string gpu = hw_.best() ? hw_.best()->name : "";
             backend_text_ = std::string("Parakeet STT on ") + backend_label(r.backend);
             if (r.backend != Backend::Cpu && !gpu.empty()) backend_text_ += " (" + gpu + ")";
@@ -316,6 +317,7 @@ void App::on_ptt(bool down, int button) {
     if (!recorder_.recording() || button != press_button_) return;
     double held_ms = (double)(GetTickCount64() - press_tick_);
     auto samples = recorder_.stop();
+    log("PTT released after %.0f ms, captured %.2f s of audio", held_ms, samples.size() / 16000.0);
     tray_.set_icon(Tray::Icon::Idle);
     if (held_ms < cfg_.min_hold_ms) {
         overlay_.hide();

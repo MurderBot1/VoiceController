@@ -1,5 +1,24 @@
 # VoiceController — Implementation Plan (`IMPL.MD`)
 
+## 0. Implementation Status (as built)
+
+All five phases are implemented. Deviations from the plan below, and why:
+
+| Plan | As built |
+|---|---|
+| STT/TTS via ONNX Runtime + custom code | **sherpa-onnx v2.0.4 C API**, delay-loaded from a downloaded runtime *pack* (keeps the release a single ~1 MB exe). Parakeet TDT 0.6B v3 (int8) and Kokoro-82M (int8, v1.0). |
+| GPU backend by vendor | The vendor decides the **candidates** (NVIDIA → CUDA, AMD/Intel → DirectML, always CPU). In auto mode each installed candidate is **benchmarked once in a child process** and a GPU is only preferred when it is clearly faster than CPU. Measured on an RX 7700 XT: DirectML 203 ms vs CPU 84 ms for a 2 s clip, so auto picks CPU there; a manual override is still available. |
+| Runtime packs | CPU + CUDA packs come from the sherpa-onnx release; the DirectML pack is built by `.github/workflows/directml-pack.yml` and published as release `packs-v2.0.4`. |
+| Failed backend → fall back in-process | A GPU backend that fails *after* its DLLs load triggers a silent relaunch on the next backend (DLLs cannot be swapped inside a process). A crash marker also blacklists a backend that hard-crashed. Failures are forgiven after an app update. |
+| spdlog / Catch2 / ImGui | Small hand-written logger, test runner and Win32 dialogs (fewer dependencies, smaller exe). |
+| Hover-to-keep HUD | The HUD is click-through (`WS_EX_TRANSPARENT`) so it can never intercept clicks; it does not pause on hover. |
+| Voice confirmation | Confirm-tier actions use an Allow/Deny dialog (Deny default, 30 s timeout denies). |
+| Releases | Every push to `main` builds, runs the tests, and publishes `v0.1.<run>` with `VoiceController.exe` + `.sha256`. |
+
+Developer CLI modes: `--version`, `--detect`, `--provision`, `--selftest`, `--bench <backend>`, `--tool <name> [json]`, `--ask "<text>"`.
+
+---
+
 ## 1. Project Overview
 
 **VoiceController** is a lightweight, native **C++ Windows** background application, shipped as a **single `VoiceController.exe`**, that lets you control your computer with your voice:
