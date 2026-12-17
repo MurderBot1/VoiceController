@@ -54,3 +54,198 @@ jobs:
             --title "VoiceController v$env:VERSION" `
             --target "${{ github.sha }}" `
             --generate-notes
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # macOS + Linux packaging. These jobs are additive and independent of build-release: a failure here never blocks
+  # the Windows exe or the GitHub release (job-level continue-on-error + visible ::warning:: annotations).
+  # Asset names are a contract with A14: VoiceController-macos-<arch>.zip, VoiceController-linux-<arch>.AppImage.
+  # ---------------------------------------------------------------------------------------------------------------
+  package-unix:
+    name: Package ${{ matrix.artifact }}
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, arch: arm64, artifact: macos-arm64, kind: macos }
+          - { os: macos-15-intel, arch: x86_64, artifact: macos-x86_64, kind: macos }
+          - { os: ubuntu-22.04, arch: x86_64, artifact: linux-x86_64, kind: linux }
+          - { os: ubuntu-22.04-arm, arch: aarch64, artifact: linux-aarch64, kind: linux }
+    env:
+      VERSION: 0.1.${{ github.run_number }}
+      DEBIAN_FRONTEND: noninteractive
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+      # Optional Developer ID signing / notarization secrets. All empty => ad-hoc `codesign -s -`, no notarization.
+      MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+      MACOS_NOTARIZATION_APPLE_ID: ${{ secrets.MACOS_NOTARIZATION_APPLE_ID }}
+      MACOS_NOTARIZATION_TEAM_ID: ${{ secrets.MACOS_NOTARIZATION_TEAM_ID }}
+      MACOS_NOTARIZATION_PASSWORD: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install packages (Linux)
+        if: matrix.kind == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config \
+            libcurl4-openssl-dev \
+            qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins \
+            libgl1-mesa-dev libegl1-mesa-dev \
+            libxkbcommon-dev libxkbcommon-x11-0 libdbus-1-dev \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
+            xvfb xauth libxtst-dev libxtst6 libx11-dev libxi-dev \
+            patchelf desktop-file-utils file
+
+      - name: Install Qt 6 (macOS)
+        if: matrix.kind == 'macos'
+        run: |
+          brew install qt@6
+          QT_PREFIX="$(brew --prefix qt@6)"
+          echo "QT_PREFIX=$QT_PREFIX" >> "$GITHUB_ENV"
+          echo "$QT_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Import Developer ID certificate (macOS, only when secrets are configured)
+        if: matrix.kind == 'macos' && env.MACOS_CERTIFICATE_P12 != ''
+        env:
+          KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+        run: |
+          KEYCHAIN_PASSWORD="${KEYCHAIN_PASSWORD:-$(openssl rand -hex 16)}"
+          KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
+          printf '%s' "$MACOS_CERTIFICATE_P12" > "$RUNNER_TEMP/cert.b64"
+          openssl base64 -d -A -in "$RUNNER_TEMP/cert.b64" -out "$RUNNER_TEMP/cert.p12"
+          rm -f "$RUNNER_TEMP/cert.b64"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          rm -f "$RUNNER_TEMP/cert.p12"
+          echo "Imported signing certificate into $KEYCHAIN_PATH"
+
+      - name: Configure
+        run: |
+          args=(-S . -B build -DCMAKE_BUILD_TYPE=Release -DVC_VERSION="$VERSION" -DVC_BUILD_QT=ON)
+          if [ "${{ matrix.kind }}" = "macos" ]; then
+            args+=("-DCMAKE_PREFIX_PATH=$(brew --prefix qt@6)")
+          fi
+          cmake "${args[@]}"
+
+      - name: Detect Qt app target
+        id: qt
+        run: |
+          if cmake --build build --target help | grep -qE '^\.\.\. voicecontroller([ :]|$)'; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::voicecontroller target is not defined (cmake/modules/qt.cmake from A09 not merged); ${{ matrix.artifact }} will not be published"
+          fi
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Smoke test the CLI
+        run: build/voicecontroller_cli --version
+
+      - name: Smoke test the Qt app (offscreen)
+        if: steps.qt.outputs.present == 'true'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          test -x build/voicecontroller
+          build/voicecontroller --version
+
+      - name: Package (Linux AppImage + tar.gz)
+        if: matrix.kind == 'linux' && steps.qt.outputs.present == 'true'
+        run: |
+          packaging/linux/make_appimage.sh --build-dir build --arch "${{ matrix.arch }}" --version "$VERSION" --out-dir dist
+          ls -lh dist
+
+      - name: Smoke test the packaged AppImage
+        if: matrix.kind == 'linux' && steps.qt.outputs.present == 'true'
+        env:
+          QT_QPA_PLATFORM: offscreen
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          chmod +x "dist/VoiceController-linux-${{ matrix.arch }}.AppImage"
+          "dist/VoiceController-linux-${{ matrix.arch }}.AppImage" --version
+
+      - name: Package (macOS VoiceController.app)
+        if: matrix.kind == 'macos' && steps.qt.outputs.present == 'true'
+        run: |
+          packaging/macos/make_app.sh --build-dir build --arch "${{ matrix.arch }}" --version "$VERSION" --out-dir dist
+          ls -lh dist
+
+      - name: Smoke test the bundled macOS app (offscreen)
+        if: matrix.kind == 'macos' && steps.qt.outputs.present == 'true'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: build/VoiceController.app/Contents/MacOS/voicecontroller --version
+
+      - name: Upload packaged artifact
+        if: steps.qt.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.artifact }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Warn on packaging failure
+        if: failure()
+        run: echo "::warning title=Unix packaging failed::${{ matrix.artifact }} failed; the Windows release exe is not affected."
+
+      - name: Remove temporary signing keychain
+        if: always() && matrix.kind == 'macos' && env.MACOS_CERTIFICATE_P12 != ''
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+  publish-unix:
+    name: Publish unix release assets
+    needs: [build-release, package-unix]
+    if: always() && needs.build-release.result == 'success'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: 0.1.${{ github.run_number }}
+    steps:
+      - name: Warn when a unix package job failed
+        if: needs.package-unix.result != 'success'
+        run: |
+          echo "::warning title=Unix assets incomplete::One or more unix packaging jobs failed (result: ${{ needs.package-unix.result }}). The Windows release was still published; some macOS/Linux assets may be missing."
+
+      - name: Download unix release artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Upload unix assets and SHA256SUMS to the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          files=(dist/VoiceController-*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::warning::No unix release artifacts were produced; skipping unix asset upload."
+            exit 0
+          fi
+          cd dist
+          sha256sum VoiceController-* > SHA256SUMS
+          cat SHA256SUMS
+          tag="v$VERSION"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            echo "::warning::Release $tag not found; skipping unix asset upload."
+            exit 0
+          fi
+          gh release upload "$tag" "${files[@]#dist/}" SHA256SUMS --clobber
