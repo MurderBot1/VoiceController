@@ -70,11 +70,7 @@ bool Overlay::create(HINSTANCE inst) {
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d_->factory.GetAddressOf()))) return false;
     if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(d2d_->dwrite.GetAddressOf()))))
         return false;
-    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
-        D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 0, 0,
-        D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE);
-    if (FAILED(d2d_->factory->CreateDCRenderTarget(&props, d2d_->rt.GetAddressOf()))) return false;
-    d2d_->rt->CreateSolidColorBrush(ui::col(0xFFFFFF), d2d_->brush.GetAddressOf());
+    if (!make_target()) return false;
 
     UINT dpi = GetDpiForWindow(hwnd_);
     d2d_->scale = dpi ? dpi / 96.f : 1.f;
@@ -90,6 +86,26 @@ bool Overlay::create(HINSTANCE inst) {
     mk(15.f, DWRITE_FONT_WEIGHT_NORMAL, d2d_->body_fmt);
     mk(12.f, DWRITE_FONT_WEIGHT_NORMAL, d2d_->detail_fmt);
     return d2d_->status_fmt && d2d_->body_fmt && d2d_->detail_fmt;
+}
+
+bool Overlay::make_target() {
+    d2d_->rt.Reset();
+    d2d_->brush.Reset();
+    // SOFTWARE: the cards are simple 2D shapes and text; a hardware target can be lost (GPU reset, sleep/resume, driver
+    // update) and then silently draws nothing, which left the HUD blank after the app had run for hours.
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 0, 0,
+        D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE);
+    if (FAILED(d2d_->factory->CreateDCRenderTarget(&props, d2d_->rt.GetAddressOf()))) return false;
+    return SUCCEEDED(d2d_->rt->CreateSolidColorBrush(ui::col(0xFFFFFF), d2d_->brush.GetAddressOf()));
+}
+
+void Overlay::recover_target() {
+    if (recovering_) return;
+    recovering_ = true;
+    log("HUD draw failed; recreating the render target");
+    if (make_target()) render();
+    recovering_ = false;
 }
 
 void Overlay::configure(const std::string& corner, double opacity, const std::string& monitor) {
@@ -205,6 +221,9 @@ LRESULT CALLBACK Overlay::wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (self) {
         switch (m) {
         case WM_TIMER: self->on_timer(); return 0;
+        case WM_DISPLAYCHANGE:
+            if (self->make_target() && !self->cards_.empty()) self->render();
+            return 0;
         case WM_MOUSEMOVE: self->handle_move(POINT{GET_X_LPARAM(l), GET_Y_LPARAM(l)}); return 0;
         case WM_MOUSELEAVE:
             self->tracking_ = false;
@@ -344,7 +363,7 @@ void Overlay::render() {
     if (!ensure_surface(w, h)) return;
 
     RECT rc{0, 0, w, h};
-    d2d_->rt->BindDC(mem_dc_, &rc);
+    if (FAILED(d2d_->rt->BindDC(mem_dc_, &rc))) { recover_target(); return; }
     d2d_->rt->BeginDraw();
     d2d_->rt->Clear(ui::col(0, 0.f));
     auto& br = d2d_->brush;
@@ -416,7 +435,7 @@ void Overlay::render() {
         hits_.push_back({c->id, RECT{0, (LONG)y, (LONG)W, (LONG)(y + p.H)}, close});
         y += p.H + card_gap;
     }
-    d2d_->rt->EndDraw();
+    if (FAILED(d2d_->rt->EndDraw())) { recover_target(); return; }
 
     // position on the chosen monitor (default: the main one), above the taskbar
     HMONITOR mon = monitor_ == "active" ? MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY)

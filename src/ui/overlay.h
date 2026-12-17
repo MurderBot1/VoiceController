@@ -63,6 +63,9 @@ private:
     void render();
     void update_timer();
     bool ensure_surface(int w, int h);
+    bool make_target();     // (re)creates the Direct2D render target + brush
+    void recover_target();  // a draw failed (target lost): rebuild it and redraw once
+    bool recovering_ = false;
     Card* find(int id);
     void upsert(Card c);
     void handle_click(POINT pt);

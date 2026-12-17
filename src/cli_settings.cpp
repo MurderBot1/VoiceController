@@ -103,6 +103,8 @@ int run_show_hud(int argc, wchar_t** argv) {
     ov.show_card(2, HudKind::Done, L"Done", L"“Open notepad and type hello world”", L"Opened Notepad and typed it.", Overlay::kHourMs, 3);
     ov.show_card(3, HudKind::Error, L"Something went wrong", L"“Search google for weather in Seattle”", L"Can't reach Ollama at http://localhost:11434");
     ov.show_card(4, HudKind::Thinking, L"Thinking...", L"“What's using all my memory?”");
+    for (int i = 5; i <= 9; ++i)  // more than the 6 visible cards: exercises the "older conversations hidden" path
+        ov.show_card(i, HudKind::Done, L"Done", L"“Extra conversation " + std::to_wstring(i) + L"”", L"Answer " + std::to_wstring(i));
     ov.set_selected(2);
     ULONGLONG end = GetTickCount64() + 25000;
     MSG m;
