@@ -199,6 +199,7 @@ int run_cli(int argc, wchar_t** argv) {
     if (a == L"--tool") return cmd_tool(argc, argv);
     if (a == L"--bench") return cmd_bench(argc, argv);
     if (a == L"--show-confirm") return cmd_show_confirm();
+    if (a == L"--show-settings") return run_show_settings(argc, argv);
     if (a == L"--ask") return cmd_ask(cli_config(argc, argv), argc, argv);
     return -1;
 }

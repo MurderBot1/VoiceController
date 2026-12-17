@@ -9,13 +9,13 @@ void Registry::add(Tool t) {
 }
 
 const Tool* Registry::find(const std::string& name) const {
-    for (auto& t : tools_) if (t.name == name) return &t;
+    for (auto& t : tools_) if (t.name == name && (!t.available || t.available())) return &t;
     return nullptr;
 }
 
 std::vector<agent::ToolSpec> Registry::specs() const {
     std::vector<agent::ToolSpec> out;
-    for (auto& t : tools_) out.push_back({t.name, t.description, t.parameters});
+    for (auto& t : tools_) if (!t.available || t.available()) out.push_back({t.name, t.description, t.parameters});
     return out;
 }
 

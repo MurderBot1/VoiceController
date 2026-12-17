@@ -22,6 +22,8 @@ struct Tool {
     std::function<std::string(const json& args)> describe;
     // Optional: for confirm-tier tools, return true to skip the prompt for this particular call (e.g. read-only commands).
     std::function<bool(const json& args)> auto_approve;
+    // Optional: when set and returning false the tool is hidden from the model (e.g. its skill is switched off).
+    std::function<bool()> available;
 };
 
 class Registry {

@@ -10,5 +10,6 @@ void register_input_tools(Registry&);
 void register_web_tools(Registry&);
 void register_file_tools(Registry&);
 void register_shell_tools(Registry&);
+void register_skill_tools(Registry&);
 bool is_readonly_powershell(const std::string& cmd);
 }  // namespace vc::tools

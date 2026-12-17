@@ -11,6 +11,7 @@ namespace vc::agent {
 struct RunContext {
     std::string foreground_title;
     std::string foreground_process;
+    std::string skills_text;  // enabled skills (see skills::prompt_section)
 };
 
 struct RunHooks {

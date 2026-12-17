@@ -23,6 +23,7 @@ std::string build_system_prompt(const RunContext& ctx) {
         "- If a request is ambiguous or impossible, say so briefly instead of guessing risky actions.\n"
         "- Never run destructive or irreversible actions unless the user clearly asked for them.\n"
         "Current date/time: " + std::string(date) + ".\n";
+    if (!ctx.skills_text.empty()) p += "\n" + ctx.skills_text;
     if (!ctx.foreground_title.empty() || !ctx.foreground_process.empty()) {
         p += "The user's active window is \"" + ctx.foreground_title + "\" (" + ctx.foreground_process +
              "). Phrases like \"this\", \"this window\" or \"this tab\" refer to it.\n";

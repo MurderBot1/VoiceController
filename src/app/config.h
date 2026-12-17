@@ -15,6 +15,7 @@ struct Config {
 
     // overlay
     std::string corner = "bottom_right";  // bottom_right | bottom_left
+    std::string hud_monitor = "primary";  // primary (main monitor) | active (monitor of the foreground window)
     double auto_hide_seconds = 4.0;
     double opacity = 0.92;
 
@@ -46,6 +47,7 @@ struct Config {
     std::string update_channel = "stable";
     bool autostart = true;
     bool debug_save_audio = false;
+    std::string theme = "system";  // system / light / dark
 
     static Config load();
     bool save() const;

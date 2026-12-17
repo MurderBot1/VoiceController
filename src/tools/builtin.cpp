@@ -8,5 +8,6 @@ void register_builtin_tools(Registry& r) {
     register_web_tools(r);
     register_file_tools(r);
     register_shell_tools(r);
+    register_skill_tools(r);
 }
 }  // namespace vc::tools

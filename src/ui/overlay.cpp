@@ -89,8 +89,9 @@ bool Overlay::create(HINSTANCE inst) {
     return d2d_->status_fmt && d2d_->body_fmt && d2d_->detail_fmt;
 }
 
-void Overlay::configure(const std::string& corner, double opacity) {
+void Overlay::configure(const std::string& corner, double opacity, const std::string& monitor) {
     corner_ = corner;
+    monitor_ = monitor == "active" ? "active" : "primary";
     opacity_ = std::clamp(opacity, 0.3, 1.0);
     if (kind_ != HudKind::Hidden) render();
 }
@@ -232,8 +233,9 @@ void Overlay::render() {
     }
     d2d_->rt->EndDraw();
 
-    // position on the monitor of the foreground window (falls back to primary), above the taskbar
-    HMONITOR mon = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
+    // position on the chosen monitor (default: the main one), above the taskbar
+    HMONITOR mon = monitor_ == "active" ? MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY)
+                                        : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO mi{sizeof(mi)};
     GetMonitorInfoW(mon, &mi);
     int margin = (int)(16 * s);

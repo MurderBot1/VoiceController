@@ -368,3 +368,12 @@ Backend values: `auto | cuda | directml | cpu`.
 - **Hook reliability**: `WH_MOUSE_LL` can be silently removed if the callback is slow; keep it trivial and add a watchdog re-install.
 - **SmartScreen**: unsigned exes trigger warnings; code signing is planned in Phase 6.
 - **Model licensing**: Parakeet is CC BY 4.0 (attribution in About/README); Kokoro is Apache 2.0.
+
+---
+
+## 13. UI v2: themes, skills, HUD monitor
+
+- **Custom-drawn UI** (Direct2D/DirectWrite, `src/ui/theme.*`): cards, flat inputs, switch toggles, owner-drawn buttons. Settings, the confirm dialog and the first-run setup window share it.
+- **Theme:** System (follows Windows), Light or Dark; switchable live in Settings, saved as `theme` in config.json. Title bars and popup menus follow it.
+- **Skills page** (`src/agent/skills.*`, stored in `skills.json`): list, create, edit, delete and switch skills on/off. Enabled skills are appended to the assistant's system prompt. The only built-in skill is **Create skill**, which gives the assistant a `create_skill` tool (hidden from the model while the skill is switched off) so you can say "create a skill that...".
+- **HUD monitor:** the HUD appears on the main monitor by default; Settings > HUD monitor can switch it to follow the active window's monitor (`overlay.monitor` = `primary` | `active`).

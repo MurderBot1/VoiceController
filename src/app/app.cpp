@@ -6,6 +6,7 @@
 #include <chrono>
 #include <future>
 
+#include "agent/skills.h"
 #include "agent/types.h"
 #include "app/secrets.h"
 #include "hw/backend_select.h"
@@ -15,6 +16,7 @@
 #include "tools/win_util.h"
 #include "ui/confirm.h"
 #include "ui/settings.h"
+#include "ui/theme.h"
 #include "ui/setup_progress.h"
 #include "util.h"
 #include "version.h"
@@ -87,6 +89,7 @@ int App::run(HINSTANCE inst) {
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+        if (HWND sw = SettingsWindow::handle(); sw && IsDialogMessageW(sw, &m)) continue;
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
@@ -126,8 +129,9 @@ void App::begin_startup() {
 }
 
 void App::apply_config() {
+    ui::set_mode(cfg_.theme);
     mouse_hook::configure(cfg_.ptt_button, cfg_.suppress_default_action);
-    overlay_.configure(cfg_.corner, cfg_.opacity);
+    overlay_.configure(cfg_.corner, cfg_.opacity, cfg_.hud_monitor);
 }
 
 void App::set_status(HudKind kind, const std::wstring& status, const std::wstring& transcript,
@@ -390,6 +394,7 @@ void App::handle_text(const std::string& text) {
     };
     hooks.confirm = [this](const std::string& what) { return confirm_action(what); };
 
+    fg_.skills_text = skills::prompt_section(skills::load());
     agent_->set_max_steps(cfg_.max_tool_steps);
     auto result = agent_->run(*provider, text, fg_, hooks);
 

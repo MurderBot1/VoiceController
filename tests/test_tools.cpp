@@ -27,7 +27,7 @@ TEST(registry_has_all_v1_tools_with_valid_schemas) {
     const char* names[] = {"open_app", "list_windows", "focus_window", "window_action", "close_app", "get_volume", "set_volume",
                            "toggle_mute", "media_control", "get_system_stats", "lock_screen", "type_text", "press_hotkey", "scroll",
                            "open_url", "web_search", "get_clipboard", "set_clipboard", "search_files", "read_file", "write_note",
-                           "run_powershell"};
+                           "run_powershell", "create_skill"};
     for (auto n : names) {
         auto* t = reg().find(n);
         CHECK(t != nullptr);
@@ -35,7 +35,7 @@ TEST(registry_has_all_v1_tools_with_valid_schemas) {
         CHECK(t->parameters["type"] == "object" && t->parameters.contains("properties"));
         CHECK(!t->description.empty() && t->run);
     }
-    CHECK(reg().size() == 22);
+    CHECK(reg().size() == 23);
 }
 
 TEST(safety_tiers) {

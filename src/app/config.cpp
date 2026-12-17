@@ -52,6 +52,7 @@ Config Config::load() {
     if (j.contains("overlay")) {
         auto& o = j["overlay"];
         get(o, "corner", c.corner);
+        get(o, "monitor", c.hud_monitor);
         get(o, "auto_hide_seconds", c.auto_hide_seconds);
         get(o, "opacity", c.opacity);
     }
@@ -87,6 +88,7 @@ Config Config::load() {
         get(u, "channel", c.update_channel);
     }
     get(j, "autostart", c.autostart);
+    get(j, "theme", c.theme);
     get(j, "debug_save_audio", c.debug_save_audio);
     if (c.min_hold_ms < 0) c.min_hold_ms = 0;
     if (c.max_tool_steps < 1) c.max_tool_steps = 1;
@@ -99,7 +101,7 @@ bool Config::save() const {
     j["setup_completed"] = setup_completed;
     j["push_to_talk"] = {{"button", ptt_button}, {"suppress_default_action", suppress_default_action},
                          {"min_hold_ms", min_hold_ms}};
-    j["overlay"] = {{"corner", corner}, {"auto_hide_seconds", auto_hide_seconds}, {"opacity", opacity}};
+    j["overlay"] = {{"corner", corner}, {"monitor", hud_monitor}, {"auto_hide_seconds", auto_hide_seconds}, {"opacity", opacity}};
     j["hardware"] = {{"backend_override", backend_override}, {"last_backend", last_backend},
                      {"failed_backends", failed_backends}, {"failed_backends_app_version", failed_backends_app_version},
                      {"backend_attempt", backend_attempt}, {"bench_ms", bench_ms}, {"bench_key", bench_key}};
@@ -109,6 +111,7 @@ bool Config::save() const {
                 {"local_base_url", local_base_url}, {"local_model", local_model}};
     j["update"] = {{"mode", update_mode}, {"channel", update_channel}};
     j["autostart"] = autostart;
+    j["theme"] = theme;
     j["debug_save_audio"] = debug_save_audio;
     return write_text_file(config_path(), j.dump(2));
 }
