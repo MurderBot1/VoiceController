@@ -1,0 +1,351 @@
+# VoiceController — Implementation Plan (`IMPL.MD`)
+
+## 1. Project Overview
+
+**VoiceController** is a lightweight, native **C++ Windows** background application, shipped as a **single `VoiceController.exe`**, that lets you control your computer with your voice:
+
+1. **Push-to-Talk via Mouse Side Buttons**: Hold a configured mouse side button (`XButton1` / Back or `XButton2` / Forward) from anywhere to start listening. Release to process.
+2. **Bottom-Corner Live Overlay**: A non-intrusive, always-on-top corner HUD showing listening status, mic level, transcript, the tool being executed, and the result, without stealing focus.
+3. **Local Voice Engine (STT + TTS)**: Speech recognition and optional spoken replies run 100% locally, on whichever hardware backend the app auto-detects (NVIDIA, AMD, or CPU).
+4. **Pluggable AI Agent with Tool Calling (Local or Cloud)**: Local models (Ollama, LM Studio, any OpenAI-compatible server) or bring-your-own-key cloud APIs (Anthropic, OpenAI, Gemini, Groq, OpenRouter, custom). The model calls structured computer-control tools.
+5. **Self-contained & self-updating**: One exe, run once to set itself up, then keeps itself current from **GitHub Releases**.
+
+No API keys are ever hardcoded or stored in plaintext config.
+
+---
+
+## 2. Distribution Model: Single EXE, Run-Once Setup, Auto-Update
+
+### Single executable
+- One statically linked `VoiceController.exe` (MSVC, static CRT `/MT`, x64). No installer, no side-by-side DLLs next to it, no Python/runtime prerequisites.
+- Everything small is **embedded** in the exe as resources (icon, UI font subset, default config, tool schemas, CPU-only ONNX Runtime linked statically).
+- Everything large is **downloaded on demand** into `%LOCALAPPDATA%\VoiceController\` (see "Run-once setup"). The exe itself stays small (~15–30 MB target).
+
+### Run-once setup (first launch)
+When launched and no install exists:
+1. **Self-install**: copy itself to `%LOCALAPPDATA%\VoiceController\VoiceController.exe`, create a Start Menu shortcut, and (optionally, checkbox) a `HKCU\...\Run` autostart entry. No admin rights needed (per-user install).
+2. **Hardware detection** (see §3) picks the backend.
+3. **Backend pack download**: fetches only the runtime pack needed for the detected GPU (e.g., CUDA provider DLLs for NVIDIA) with progress UI, SHA-256 verified.
+4. **Model download**: STT (Parakeet) and TTS (Kokoro) ONNX models from a pinned URL with SHA-256 verification, resumable.
+5. **Setup wizard**: AI backend choice, API key / Ollama check, *Test Connection*, side-button and corner selection.
+6. Marks `setup_completed` and relaunches from the installed location as a tray app.
+
+Subsequent launches (from Start Menu / autostart) skip straight to the tray. Running the downloaded exe again just brings up the already-running instance (single-instance mutex).
+
+### Auto-update via GitHub Releases
+- Repo: `MurderBot1/VoiceController`. Each release publishes `VoiceController.exe` plus `VoiceController.exe.sha256` (and `version.json`).
+- **Check**: on startup and every ~6 hours, `GET https://api.github.com/repos/MurderBot1/VoiceController/releases/latest` via WinHTTP (unauthenticated, ETag-cached to stay within rate limits). Compare `tag_name` (SemVer, `vMAJOR.MINOR.PATCH`) with the embedded version.
+- **Download**: fetch the exe asset to `VoiceController.exe.new`, verify the SHA-256 against the published hash. Reject on mismatch, never run unverified code.
+- **Swap** (a running exe can be renamed but not overwritten): rename `VoiceController.exe` → `VoiceController.exe.old`, move `.new` into place, relaunch with `--post-update`, which deletes `.old`. If anything fails, roll back by renaming `.old` back.
+- **UX**: tray option *Auto-update: On / Notify only / Off*, "Check for updates now", and a HUD toast "Updated to vX.Y.Z". Updates are applied when idle (not mid-command).
+- **Pre-release channel** toggle (optional): follows `prereleases` instead of `latest`.
+- **Future hardening**: sign releases with Authenticode and/or a minisign key embedded in the exe so the hash file can't be the only trust root.
+
+---
+
+## 3. Hardware Autodetection & Voice-Backend Switching
+
+The app picks the STT/TTS inference backend at setup and **re-checks on every launch** (so swapping GPUs or drivers just works), with a manual override in Settings.
+
+### Detection
+Enumerate adapters with **DXGI** (`IDXGIFactory6::EnumAdapterByGpuPreference`), reading `VendorId` and dedicated VRAM:
+
+| VendorId | GPU | Preferred backend | Fallback chain |
+|---|---|---|---|
+| `0x10DE` | **NVIDIA** | ONNX Runtime **CUDA** EP (cuDNN/CUDA runtime pack downloaded on demand) | DirectML → CPU |
+| `0x1002` | **AMD** | ONNX Runtime **DirectML** EP (DirectX 12) | CPU |
+| `0x8086` | Intel (iGPU/Arc) | DirectML | CPU |
+| none / WARP / old driver | — | **CPU** (ONNX Runtime CPU EP, int8 models) | — |
+
+- Multi-GPU: prefer the discrete GPU with the most VRAM; skip the Microsoft Basic Render Driver / software adapters.
+- NVIDIA extra check: `nvml`/driver version (via `nvcuda.dll` presence + `cuInit`) confirms a CUDA-capable driver before downloading the ~GB CUDA pack. If it fails, silently fall to DirectML.
+- DirectML requires `DirectML.dll` (in-box on Windows 11 / recent Windows 10; otherwise downloaded into the backend pack).
+
+### Safe switching
+- At load, the chosen execution provider is **smoke-tested** with a short silent clip. If session creation or inference fails (driver bug, out of VRAM), the app falls to the next backend in the chain and remembers the failure so it doesn't retry every launch (re-tests after a driver/app update).
+- Model variants per backend: fp16/fp32 for GPU providers, **int8 quantized** for CPU, all ONNX, loaded through one `SpeechBackend` interface so the rest of the app is backend-agnostic.
+- The active backend is shown in Settings and the tray tooltip (e.g., "STT: Parakeet · DirectML (RX 7700 XT)").
+
+---
+
+## 4. Detected Local Environment (dev machine)
+
+- **OS**: Windows 11 x64, 64 GB RAM
+- **GPU**: AMD Radeon RX 7700 XT (12 GB) → exercises the **DirectML** path
+- **Ollama** `0.40.22` installed with `qwen3.5:9b` and `huihui_ai/qwen3-abliterated:8b-v2`
+- Test other backends via CI/VMs or a second machine: CPU (force via Settings override), NVIDIA (separate tester).
+
+---
+
+## 5. Model Selection
+
+### A. Speech-to-Text
+- **Primary**: **NVIDIA Parakeet TDT 0.6B v3** (ONNX; int8 for CPU, fp16 for GPU). Top open-source accuracy, no Whisper silence-hallucination loops. CC BY 4.0.
+- **Optional multilingual fallback**: Whisper `large-v3-turbo` ONNX.
+- **Runtime**: **sherpa-onnx C API** (offline transducer recognizer, built-in VAD) or ONNX Runtime directly with a small C++ mel-feature front-end. *Decision at Phase 2 spike*: use whichever cleanly supports CUDA + DirectML + CPU providers from one build.
+
+### B. Text-to-Speech
+- **Primary**: **Kokoro-82M** (Apache 2.0), via the sherpa-onnx TTS API (bundles the espeak-ng phonemizer) or ONNX Runtime + embedded espeak-ng. Faster than real time on CPU, GPU optional.
+- Interruptible playback through WASAPI; barge-in on the next button press.
+
+### C. Executing AI Backend (user-selectable)
+
+| Backend | Type | Auth | Best For |
+|---|---|---|---|
+| **Ollama (Local)** | Local | None | Unlimited & $0, fully private |
+| **Anthropic (Claude)** | Cloud | API key | Top multi-step tool calling |
+| **OpenAI** | Cloud | API key | Fast structured tool calling |
+| **Google Gemini** | Cloud | API key | Strong tool calling + no-card free tier |
+| **Groq** *(OpenAI-compat preset)* | Cloud | API key | Ultra-low latency + no-card free tier |
+| **OpenRouter** *(OpenAI-compat preset)* | Cloud | API key | One key, 100+ models incl. `:free` |
+| **Custom OpenAI-Compatible** | Local/Cloud | Optional | LM Studio, llama.cpp, vLLM, Cerebras, etc. |
+
+### D. Free-tier research summary
+No hosted API is unlimited; only local models are truly $0 and unlimited. Best no-card free cloud options: Groq (~30 RPM / ~1,000 req/day), Gemini AI Studio (daily quotas; free-tier data may be used for training outside EU/UK/EEA), OpenRouter `:free` (~20 RPM / 50 req/day), Cerebras / Cloudflare Workers AI.
+
+### E. Built-in local model downloader (Ollama)
+
+| Tier | Tag | Download | Recommended Memory |
+|---|---|---|---|
+| **~8B** (default) | `qwen3:8b` / `qwen3.5:9b` | ~5–6.6 GB | 8–12 GB |
+| **~30B** | `qwen3:30b` (MoE) | ~18–20 GB | 24–32 GB |
+| **~70B** | `llama3.3:70b` | ~42 GB | 48–64 GB |
+| **~120B** | `gpt-oss:120b` | ~65 GB | 80+ GB |
+
+- Uses Ollama's `GET /api/tags`, streaming `POST /api/pull` (progress + cancel), `DELETE /api/delete`.
+- **Hardware-fit badges** from the same DXGI/RAM probe as §3 (`Recommended` / `May run slow` / `Requires more memory`).
+- **Zero-prerequisite Ollama**: not needed for cloud users. For local users: if running → ready; if installed → start `ollama serve` hidden; if missing → one-click install (download `OllamaSetup.exe` or `winget install -e --id Ollama.Ollama`), start it, then pull the chosen model.
+
+---
+
+## 6. Tech Stack (C++)
+
+| Layer | Technology | Purpose |
+|---|---|---|
+| Language / build | **C++20**, MSVC (VS 2022+), **CMake** + **vcpkg** (static triplet `x64-windows-static`) | Single static exe |
+| Overlay HUD | Win32 layered window (`WS_EX_LAYERED \| WS_EX_TOPMOST \| WS_EX_TOOLWINDOW \| WS_EX_NOACTIVATE \| WS_EX_TRANSPARENT`) rendered with **Direct2D + DirectWrite** | Per-pixel-alpha, GPU-light, never takes focus |
+| Tray & dialogs | `Shell_NotifyIconW` tray icon; settings/wizard in **Dear ImGui** (Win32 + D3D11) or native Win32 dialogs | No Qt dependency, small binary |
+| Mouse hook | `SetWindowsHookExW(WH_MOUSE_LL)` on a dedicated message-pump thread | Global side-button push-to-talk, optional event suppression |
+| Audio capture/playback | **WASAPI** (shared mode, event-driven), 16 kHz mono resample | Low-latency mic capture + TTS playback |
+| STT / TTS inference | **ONNX Runtime** (CPU static; CUDA / DirectML EPs loaded dynamically from backend pack) + **sherpa-onnx** | Local Parakeet + Kokoro |
+| GPU detection | **DXGI** + `cuInit` probe | §3 |
+| HTTP | **WinHTTP** (system TLS, proxy aware, streaming for `/api/pull` & SSE) | LLM providers, updates, downloads — no libcurl/OpenSSL bloat |
+| JSON | **nlohmann/json** | Provider payloads, config |
+| Secrets | **Windows Credential Manager** (`CredWriteW` / `CredReadW`) | API keys never on disk in plaintext |
+| Windows automation | Win32 (`SendInput`, `EnumWindows`, `ShellExecuteEx`), **WASAPI endpoint volume** (`IAudioEndpointVolume`), media keys via `SendInput`, clipboard APIs, `CreateProcess` for PowerShell | Tool implementations |
+| Hashing | **BCrypt** (`BCryptHash` SHA-256) | Update + model verification |
+| Logging | **spdlog** (rotating file in `%LOCALAPPDATA%`) | Troubleshooting |
+| Tests | **Catch2** | Schema conversion, agent loop with mock provider, tool safety |
+| CI/CD | **GitHub Actions** (`windows-latest`) | Build, test, publish release + SHA-256 |
+
+---
+
+## 7. System Architecture & Data Flow
+
+```text
+[Hold Mouse Side Button (WH_MOUSE_LL)]
+        │
+        ▼
+[WASAPI Recorder 16 kHz] ──► [HUD: "Listening..." + live level meter]
+        │
+   (Release Button)
+        │
+        ▼
+[SpeechBackend (auto: CUDA | DirectML | CPU)]
+   Parakeet STT ──► [HUD: transcript]
+        │
+        ▼
+[LLM Provider: Ollama | OpenAI-compat | Anthropic | Gemini]
+   │        ▲
+   │        │ (tool results fed back)
+   ▼        │
+[Tool Router & Safety Guard] ──► [HUD: "Running: set_volume(30)"]
+   │
+   ├── Apps & Windows        ├── System / Volume / Media
+   ├── Keyboard / Clipboard  ├── Browser & Web Search
+   └── Files & Controlled Shell
+        │
+        ▼
+[Final Response] ──► [HUD result, auto-hide 4s] + [Kokoro TTS if enabled]
+```
+
+### Threading model
+- **UI thread**: Win32 message loop, tray, HUD rendering, settings. Never blocks on audio/inference/network.
+- **Hook thread**: dedicated message pump for `WH_MOUSE_LL` (hook callback must return in <~100 ms or Windows drops it, so it only posts events to a queue).
+- **Audio thread(s)**: WASAPI capture into a lock-free ring buffer, RMS levels posted to the UI.
+- **Worker thread / thread pool**: STT → agent loop → tool execution → TTS. State updates are marshalled to the UI via `PostMessage`.
+- **Updater thread**: background check/download; applies when the state machine is idle.
+
+---
+
+## 8. Planned Project Structure
+
+```text
+VoiceController/
+├── IMPL.MD
+├── README.md
+├── CMakeLists.txt
+├── CMakePresets.json
+├── vcpkg.json                      # nlohmann-json, spdlog, catch2, imgui, sherpa-onnx / onnxruntime
+├── .gitignore
+├── .github/workflows/
+│   ├── build.yml                   # CI: build + test on every push/PR
+│   └── release.yml                 # On tag v*: build, hash, attach exe + .sha256 to the Release
+├── resources/
+│   ├── app.rc                      # icon, version info, manifest
+│   ├── app.manifest                # per-monitor DPI, UTF-8, no UAC elevation
+│   └── default_config.json
+├── src/
+│   ├── main.cpp                    # entry: single-instance mutex, --post-update, first-run routing
+│   ├── app/
+│   │   ├── app.{h,cpp}             # orchestrator / state machine
+│   │   ├── config.{h,cpp}          # %LOCALAPPDATA%\VoiceController\config.json
+│   │   ├── secrets.{h,cpp}        # Credential Manager wrapper
+│   │   └── paths.{h,cpp}
+│   ├── install/
+│   │   ├── installer.{h,cpp}       # self-install, shortcuts, autostart
+│   │   └── downloader.{h,cpp}      # resumable, SHA-256-verified WinHTTP downloads
+│   ├── update/
+│   │   └── updater.{h,cpp}         # GitHub Releases check, verify, swap, rollback
+│   ├── hw/
+│   │   ├── gpu_detect.{h,cpp}      # DXGI vendor/VRAM + CUDA probe
+│   │   └── backend_select.{h,cpp}  # fallback chain + smoke test + remembered failures
+│   ├── input/mouse_hook.{h,cpp}
+│   ├── audio/{recorder,player}.{h,cpp}
+│   ├── speech/
+│   │   ├── speech_backend.h        # common interface
+│   │   ├── stt.{h,cpp}             # Parakeet
+│   │   └── tts.{h,cpp}             # Kokoro
+│   ├── agent/
+│   │   ├── runner.{h,cpp}          # provider-agnostic multi-step tool loop
+│   │   ├── prompts.{h,cpp}
+│   │   ├── memory.{h,cpp}
+│   │   └── providers/
+│   │       ├── provider.h          # normalized Message/ToolCall types
+│   │       ├── ollama.{h,cpp}
+│   │       ├── model_manager.{h,cpp}
+│   │       ├── openai_compat.{h,cpp}
+│   │       ├── anthropic.{h,cpp}
+│   │       └── gemini.{h,cpp}
+│   ├── tools/
+│   │   ├── registry.{h,cpp}        # tool registration, JSON schemas, safety tiers
+│   │   ├── apps.cpp  system.cpp  input_ctrl.cpp  web.cpp  files.cpp  shell.cpp
+│   ├── net/http.{h,cpp}            # WinHTTP wrapper (sync, streaming, SSE)
+│   └── ui/
+│       ├── overlay.{h,cpp}        # Direct2D HUD
+│       ├── tray.{h,cpp}
+│       ├── setup_wizard.{h,cpp}
+│       └── confirm.{h,cpp}
+└── tests/
+    ├── test_registry.cpp
+    ├── test_agent.cpp              # mock provider
+    ├── test_providers.cpp          # schema conversion for all 4 formats
+    ├── test_backend_select.cpp     # fallback chain logic
+    └── test_updater.cpp            # version compare, hash verify, rollback
+```
+
+---
+
+## 9. Core Features & UX Details
+
+### Push-to-Talk
+- `XButton1`, `XButton2`, or both. Optional **event suppression** (swallow the click so Back/Forward isn't triggered). Short-tap guard (<200 ms ignored). Barge-in stops TTS and starts listening.
+
+### Bottom-Corner Overlay HUD
+- Bottom-right (or bottom-left) above the taskbar work area, DPI-aware, multi-monitor aware (follows the monitor of the foreground window or primary).
+- **Focus-safe** via `WS_EX_NOACTIVATE` and `SW_SHOWNOACTIVATE`, so typing/hotkey tools act on your real active window.
+- States: Listening (pulsing dot + level bars), Transcribing, Heard/Thinking (transcript), Running Tool (tool badge), Done (fades after 4 s), Error (longer hide).
+
+### Computer Control Toolset (v1)
+
+| Category | Tools | Safety Tier |
+|---|---|---|
+| Apps & Windows | `open_app`, `list_windows`, `focus_window`, `window_action`, `close_app` | Safe (`close_app`: Moderate) |
+| System & Media | `get_volume`, `set_volume`, `toggle_mute`, `media_control`, `get_system_stats`, `lock_screen` | Safe (`lock_screen`: Confirm) |
+| Input | `type_text`, `press_hotkey`, `scroll` | Safe |
+| Web | `open_url`, `web_search` | Safe |
+| Clipboard & Files | `get_clipboard`, `set_clipboard`, `search_files`, `read_file`, `write_note` | Safe |
+| Shell | `run_powershell` | **Confirm** unless allowlisted read-only |
+
+### Security
+- No secrets in source/config/logs; keys live in Windows Credential Manager, scoped per provider.
+- Settings states plainly: STT/TTS are always local; with a cloud provider only transcribed text and tool results leave the machine.
+- 429 rate-limit errors surface on the HUD, with optional auto-fallback to local Ollama.
+- **Update/download integrity**: HTTPS only, SHA-256 verified, atomic swap with rollback.
+
+### Safety Guardrails
+- Tiers: `safe` (run), `moderate` (run + HUD notice), `confirm` (compact confirmation prompt).
+- Max 5 tool steps per command. Foreground window title/process injected into the prompt for "minimize this".
+
+---
+
+## 10. Phased Implementation Roadmap
+
+### Phase 1 — Skeleton, Push-to-Talk & HUD
+- CMake/vcpkg static build, resources, single-instance mutex, logging, config.
+- `WH_MOUSE_LL` hook, WASAPI recorder + RMS meter, Direct2D no-focus HUD, tray icon.
+- **Verify**: hold side button → HUD with live meter → release → clip captured; no focus loss, no browser Back.
+
+### Phase 2 — Hardware Detection, STT & TTS
+- DXGI/CUDA detection, backend selection, smoke tests, fallback chain.
+- Parakeet STT and Kokoro TTS behind `SpeechBackend`; background preload.
+- **Verify**: transcript < ~1 s on DirectML (this PC) and on forced CPU; backend shown in tray; forced-failure test falls back correctly.
+
+### Phase 3 — Agent, Providers & Setup Wizard
+- Tool registry + per-provider schema conversion; Ollama, OpenAI-compat, Anthropic, Gemini adapters (WinHTTP + SSE).
+- Credential Manager secrets, Ollama model manager + hardware-fit, setup wizard with *Test Connection*.
+- Agent loop with active-window context, rolling memory, rate-limit handling, step cap.
+- **Verify**: spoken command → tool call → HUD shows execution + answer → TTS confirmation.
+
+### Phase 4 — Computer-Control Tools & Confirmation UI
+- Implement all v1 tools and `confirm` dialog.
+- **Verify**: "Turn volume down to 30 percent", "Open Notepad and type hello world", "Search Google for weather in Seattle", "Pause my music", "What's on my clipboard?"
+
+### Phase 5 — Self-Install, Auto-Update & Release Pipeline
+- Run-once self-install, shortcuts, autostart, backend-pack/model downloader with resume + SHA-256.
+- Updater against GitHub Releases with swap/rollback; `release.yml` produces `VoiceController.exe` + `.sha256` on `v*` tags.
+- **Verify**: fresh Windows profile: run exe once → fully set up; publish `v0.0.2` → installed `v0.0.1` updates itself; corrupted-hash and mid-swap-failure rollback tests.
+
+### Phase 6 — Polish & Hardening
+- Tray settings (button, corner, model, TTS voice, backend override, update channel), clean shutdown, crash logging, Authenticode / minisign signing.
+
+---
+
+## 11. Configuration Schema (`%LOCALAPPDATA%\VoiceController\config.json`)
+
+*(API keys are never stored here; they live in Windows Credential Manager.)*
+
+```json
+{
+  "setup_completed": false,
+  "push_to_talk": { "button": "xbutton1", "suppress_default_action": true, "min_hold_ms": 200 },
+  "overlay": { "corner": "bottom_right", "auto_hide_seconds": 4.0, "opacity": 0.92 },
+  "hardware": {
+    "backend_override": "auto",
+    "last_detected": { "vendor": "amd", "adapter": "AMD Radeon RX 7700 XT", "backend": "directml" },
+    "failed_backends": []
+  },
+  "stt": { "engine": "parakeet-tdt-0.6b-v3", "language": "en" },
+  "tts": { "enabled": true, "engine": "kokoro-82m", "voice": "af_heart", "speed": 1.05 },
+  "llm": {
+    "provider": "ollama",
+    "base_url": "http://localhost:11434",
+    "model": "qwen3.5:9b",
+    "max_tool_steps": 5,
+    "fallback_to_local": false
+  },
+  "update": { "mode": "auto", "channel": "stable", "last_check": null },
+  "safety": { "require_confirmation_for": ["confirm"] }
+}
+```
+
+Backend values: `auto | cuda | directml | cpu`.
+
+---
+
+## 12. Known Risks / Open Decisions
+- **Single exe vs GPU runtimes**: CUDA provider DLLs (~GB with cuDNN) and optionally `DirectML.dll` cannot be statically linked into one exe, so they are downloaded as on-demand backend packs. The exe itself remains the only thing the user ships/installs.
+- **sherpa-onnx vs raw ONNX Runtime**: confirm at the Phase 2 spike that one build supports CUDA + DirectML + CPU and Parakeet v3 + Kokoro; otherwise use raw ONNX Runtime with custom feature extraction.
+- **Hook reliability**: `WH_MOUSE_LL` can be silently removed if the callback is slow; keep it trivial and add a watchdog re-install.
+- **SmartScreen**: unsigned exes trigger warnings; code signing is planned in Phase 6.
+- **Model licensing**: Parakeet is CC BY 4.0 (attribution in About/README); Kokoro is Apache 2.0.

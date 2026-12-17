@@ -1,0 +1,13 @@
+build/
+out/
+.vs/
+*.user
+*.obj
+*.pdb
+*.exe
+*.log
+vcpkg_installed/
+CMakeUserPresets.json
+.env
+config.json
+models/
