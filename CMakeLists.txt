@@ -55,7 +55,7 @@ endif()
 
 enable_testing()
 if(WIN32)
-file(GLOB VC_TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
+file(GLOB VC_TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp tests/core/*.cpp)
 add_executable(vc_tests ${VC_TEST_SOURCES})
 target_link_libraries(vc_tests PRIVATE vc_core)
 add_test(NAME vc_tests COMMAND vc_tests)
