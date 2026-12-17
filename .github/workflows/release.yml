@@ -1,0 +1,49 @@
+name: Build & Release
+
+# Every push to main builds the app and publishes a GitHub Release.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    env:
+      # 0.1.<run number> keeps versions monotonically increasing for the auto-updater.
+      VERSION: 0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DVC_VERSION="$env:VERSION"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build/Release/VoiceController.exe dist/VoiceController.exe
+          $hash = (Get-FileHash dist/VoiceController.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  VoiceController.exe" | Out-File -Encoding ascii dist/VoiceController.exe.sha256
+          Write-Host "SHA256: $hash"
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v$env:VERSION" `
+            dist/VoiceController.exe dist/VoiceController.exe.sha256 `
+            --title "VoiceController v$env:VERSION" `
+            --target "${{ github.sha }}" `
+            --generate-notes
