@@ -4,17 +4,28 @@
 
 #include "util.h"
 
+#if defined(_WIN32)
+#define VC_OS_NAME "Windows PC"
+#define vc_localtime(t, tm) localtime_s(tm, t)
+#elif defined(__APPLE__)
+#define VC_OS_NAME "Mac"
+#define vc_localtime(t, tm) localtime_r(t, tm)
+#else
+#define VC_OS_NAME "Linux computer"
+#define vc_localtime(t, tm) localtime_r(t, tm)
+#endif
+
 namespace vc::agent {
 
 std::string build_system_prompt(const RunContext& ctx) {
     char date[64] = {};
     std::time_t t = std::time(nullptr);
     std::tm tm{};
-    localtime_s(&tm, &t);
+    vc_localtime(&t, &tm);
     std::strftime(date, sizeof(date), "%A, %B %d, %Y %H:%M", &tm);
 
     std::string p =
-        "You are VoiceController, a voice assistant that controls the user's Windows PC. The user's request was spoken "
+        "You are VoiceController, a voice assistant that controls the user's " VC_OS_NAME ". The user's request was spoken "
         "and transcribed, so expect minor transcription errors and interpret them sensibly.\n"
         "- Act by calling the provided tools. Prefer a tool call over explaining how to do something.\n"
         "- Use as few tool calls as possible; chain them only when the request needs it.\n"

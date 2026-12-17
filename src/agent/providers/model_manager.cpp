@@ -1,11 +1,19 @@
 #include "agent/providers/model_manager.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
+
+#include <chrono>
+#include <thread>
 
 #include <nlohmann/json.hpp>
 
 #include "net/http.h"
 #include "util.h"
+#ifndef _WIN32
+#include "platform/process.h"
+#endif
 
 namespace vc::ollama_mgr {
 using nlohmann::json;
@@ -17,6 +25,7 @@ std::string base(std::string u) {
     return u;
 }
 
+#ifdef _WIN32
 bool find_exe(fs::path* out) {
     wchar_t buf[MAX_PATH];
     if (SearchPathW(nullptr, L"ollama.exe", nullptr, MAX_PATH, buf, nullptr)) { *out = buf; return true; }
@@ -30,11 +39,13 @@ bool find_exe(fs::path* out) {
     return false;
 }
 
+#endif
+
 bool wait_running(const std::string& url, int seconds, const std::atomic<bool>* cancel) {
     for (int i = 0; i < seconds * 2; ++i) {
         if (is_running(url)) return true;
         if (cancel && cancel->load()) return false;
-        Sleep(500);
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
     return false;
 }
@@ -136,6 +147,21 @@ bool ensure_ready(const std::string& url, const std::function<void(const std::st
     auto say = [&](const std::string& s) { if (status) status(s); };
     if (is_running(url)) return true;
 
+#ifndef _WIN32
+    // macOS/Linux: we do not auto-install Ollama (package managers / the official script need privileges and a
+    // terminal). If the binary exists, start `ollama serve` detached; otherwise explain how to install it.
+    platform::ProcessOptions po;
+    po.timeout_ms = 5000;
+    if (platform::run_process({"sh", "-c", "command -v ollama"}, po).exit_code != 0) {
+        if (err) *err = "Ollama is not installed. Install it from https://ollama.com/download and run `ollama serve`.";
+        return false;
+    }
+    say("Starting Ollama...");
+    platform::run_process({"sh", "-c", "nohup ollama serve >/dev/null 2>&1 &"}, po);
+    if (wait_running(url, 30, cancel)) return true;
+    if (err) *err = "Ollama is installed but did not start";
+    return false;
+#else
     fs::path exe;
     auto start_server = [&](const fs::path& p) {
         say("Starting Ollama...");
@@ -187,6 +213,7 @@ bool ensure_ready(const std::string& url, const std::function<void(const std::st
     }
     if (err) *err = "Ollama was installed but the server did not start";
     return false;
+#endif
 }
 
 }  // namespace vc::ollama_mgr

@@ -7,7 +7,7 @@
 namespace vc {
 using nlohmann::json;
 
-static std::filesystem::path config_path() { return app_dir() / L"config.json"; }
+static std::filesystem::path config_path() { return app_dir() / "config.json"; }
 
 std::string Config::default_base_url(const std::string& p) {
     if (p == "ollama") return "http://localhost:11434";
