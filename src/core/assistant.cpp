@@ -345,6 +345,7 @@ struct Assistant::Impl {
     }
 
     void select(int card_id) {
+        log("select(%d): known=%d currently_selected=%d", card_id, (int)sessions.count(card_id), ui.selected_card());
         if (!sessions.count(card_id)) return;
         int next = ui.selected_card() == card_id ? 0 : card_id;
         if (auto* host = dynamic_cast<SelectionHost*>(&ui)) {

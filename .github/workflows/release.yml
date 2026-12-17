@@ -16,6 +16,7 @@ concurrency:
 jobs:
   build-release:
     runs-on: windows-latest
+    timeout-minutes: 45
     env:
       # 0.1.<run number> keeps versions monotonically increasing for the auto-updater.
       VERSION: 0.1.${{ github.run_number }}
@@ -63,6 +64,7 @@ jobs:
   package-unix:
     name: Package ${{ matrix.artifact }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -103,13 +105,20 @@ jobs:
             xvfb xauth libxtst-dev libxtst6 libx11-dev libxi-dev \
             patchelf desktop-file-utils file
 
+      # Prebuilt Qt (aqt): Homebrew has no Qt bottle for the Intel runner and compiled Qt from source for hours.
       - name: Install Qt 6 (macOS)
         if: matrix.kind == 'macos'
-        run: |
-          brew install qt@6
-          QT_PREFIX="$(brew --prefix qt@6)"
-          echo "QT_PREFIX=$QT_PREFIX" >> "$GITHUB_ENV"
-          echo "$QT_PREFIX/bin" >> "$GITHUB_PATH"
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          host: mac
+          target: desktop
+          arch: clang_64
+          cache: true
+
+      - name: Set Qt prefix (macOS)
+        if: matrix.kind == 'macos'
+        run: echo "QT_PREFIX=$QT_ROOT_DIR" >> "$GITHUB_ENV"
 
       - name: Import Developer ID certificate (macOS, only when secrets are configured)
         if: matrix.kind == 'macos' && env.MACOS_CERTIFICATE_P12 != ''
@@ -218,6 +227,7 @@ jobs:
     needs: [build-release, package-unix]
     if: always() && needs.build-release.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       VERSION: 0.1.${{ github.run_number }}
     steps:

@@ -19,6 +19,7 @@ jobs:
   linux:
     name: Linux ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -103,6 +104,7 @@ jobs:
   macos:
     name: macOS ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -117,12 +119,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Qt 6 (Homebrew)
-        run: |
-          brew install qt@6
-          QT_PREFIX="$(brew --prefix qt@6)"
-          echo "QT_PREFIX=$QT_PREFIX" >> "$GITHUB_ENV"
-          echo "$QT_PREFIX/bin" >> "$GITHUB_PATH"
+      # Prebuilt Qt (aqt) instead of `brew install qt@6`: Homebrew has no Qt bottle for the Intel runner, so it compiled Qt
+      # from source and the job hung for hours.
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          host: mac
+          target: desktop
+          arch: clang_64
+          cache: true
+
+      - name: Set Qt prefix
+        run: echo "QT_PREFIX=$QT_ROOT_DIR" >> "$GITHUB_ENV"
 
       - name: Configure
         run: >
