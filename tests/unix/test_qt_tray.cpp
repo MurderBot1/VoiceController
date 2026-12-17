@@ -56,15 +56,15 @@ TEST(tray_menu_actions_and_signals) {
     CHECK(quits == 1);
 
     // "Install update v..." action only appears while an update is pending.
-    CHECK(tray.install_update_action()->isHidden());
+    CHECK(!tray.install_update_action()->isVisible());
     tray.set_available_update(QStringLiteral("0.2.0"));
-    CHECK(!tray.install_update_action()->isHidden());
+    CHECK(tray.install_update_action()->isVisible());
     CHECK(tray.install_update_action()->text() == QStringLiteral("Install update v0.2.0 and restart"));
     CHECK(tray.available_update() == QStringLiteral("0.2.0"));
     tray.install_update_action()->trigger();
     CHECK(installs == 1);
     tray.set_available_update(QString());
-    CHECK(tray.install_update_action()->isHidden());
+    CHECK(!tray.install_update_action()->isVisible());
 }
 
 TEST(tray_icons_tooltip_and_visibility) {

@@ -26,7 +26,7 @@ class SetupDialog : public QDialog {
 public:
     using DoneFn = std::function<void(bool ok, std::vector<Backend> unavailable)>;
     // Same contract as provision::ensure_all; injectable so tests never touch the network.
-    using Runner = std::function<provision::EnsureResult(const std::vector<Backend>& chain, const provision::ProgressFn& progress,
+    using Runner = std::function<provision::EnsureResult(const std::vector<Backend>& chain, const ProgressFn& progress,
                                                          const std::atomic<bool>* cancel, const std::atomic<bool>* skip_gpu)>;
 
     explicit SetupDialog(std::vector<Backend> chain, QWidget* parent = nullptr);

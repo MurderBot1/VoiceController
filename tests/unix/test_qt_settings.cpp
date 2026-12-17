@@ -36,6 +36,8 @@
 #include "qt/settings_window.h"
 #include "test.h"
 
+using namespace vc;
+
 #ifdef VC_QT_SETTINGS_TEST_STUB_THEME
 #include <QColor>
 

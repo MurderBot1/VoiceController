@@ -88,6 +88,7 @@ const std::string& mode() { return g_mode; }
 bool is_dark() { return g_mode == "dark" || (g_mode == "system" && system_dark()); }
 
 const Palette& palette() { return is_dark() ? kDarkPalette : kLightPalette; }
+const Theme& theme() { return palette(); }
 
 QColor color(unsigned rgb, float alpha) {
     const float a = std::clamp(alpha, 0.0f, 1.0f);

@@ -18,6 +18,7 @@
 #include "test.h"
 #include "unix/test_qt_util.h"
 
+using namespace vc;
 using namespace vc::qt;
 
 // ---------------------------------------------------------------------------------------------------- confirm dialog
@@ -82,7 +83,7 @@ TEST(setup_dialog_progress_and_success) {
 
     bool done_called = false, done_ok = false;
     std::vector<Backend> unavailable_got;
-    dlg.set_runner([](const std::vector<Backend>&, const provision::ProgressFn& progress,
+    dlg.set_runner([](const std::vector<Backend>&, const vc::ProgressFn& progress,
                       const std::atomic<bool>* cancel, const std::atomic<bool>*) {
         provision::EnsureResult r;
         for (int i = 0; i <= 10; ++i) {
@@ -119,7 +120,7 @@ TEST(setup_dialog_failure_retry_and_skip) {
     int attempts = 0;
     std::atomic<bool> skip_seen{false};
     bool done_called = false, done_ok = false;
-    dlg.set_runner([&](const std::vector<Backend>&, const provision::ProgressFn& progress,
+    dlg.set_runner([&](const std::vector<Backend>&, const vc::ProgressFn& progress,
                        const std::atomic<bool>* cancel, const std::atomic<bool>* skip) {
         provision::EnsureResult r;
         ++attempts;
@@ -165,7 +166,7 @@ TEST(setup_dialog_failure_retry_and_skip) {
 TEST(setup_dialog_reject_cancels_and_reports_failure) {
     SetupDialog dlg({Backend::Cpu, Backend::Cuda});
     std::atomic<bool> saw_cancel{false};
-    dlg.set_runner([&](const std::vector<Backend>&, const provision::ProgressFn&, const std::atomic<bool>* cancel,
+    dlg.set_runner([&](const std::vector<Backend>&, const vc::ProgressFn&, const std::atomic<bool>* cancel,
                        const std::atomic<bool>*) {
         provision::EnsureResult r;
         for (int i = 0; i < 500 && !(cancel && cancel->load()); ++i)
@@ -193,7 +194,7 @@ TEST(setup_dialog_reject_cancels_and_reports_failure) {
 
 TEST(setup_dialog_abort_is_silent) {
     SetupDialog dlg({Backend::Cpu});
-    dlg.set_runner([](const std::vector<Backend>&, const provision::ProgressFn&, const std::atomic<bool>* cancel,
+    dlg.set_runner([](const std::vector<Backend>&, const vc::ProgressFn&, const std::atomic<bool>* cancel,
                       const std::atomic<bool>*) {
         provision::EnsureResult r;
         for (int i = 0; i < 500 && !(cancel && cancel->load()); ++i)

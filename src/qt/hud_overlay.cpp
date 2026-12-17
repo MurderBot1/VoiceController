@@ -199,7 +199,7 @@ void HudOverlay::relayout() {
         return;
     }
 
-    const Palette& pal = palette();
+    const Palette& pal = theme();
     const qreal W = kWidth, pad = kPad, gap = kGap, card_gap = kCardGap;
     const qreal textW = W - 2.0 * pad - 14.0 - 22.0;
 
@@ -364,7 +364,7 @@ void HudOverlay::paintEvent(QPaintEvent* /*event*/) {
     p.fillRect(rect(), Qt::transparent);
     if (prep_.empty()) return;
 
-    const Palette& pal = palette();
+    const Palette& pal = theme();
     const qreal W = kWidth, pad = kPad, gap = kGap, card_gap = kCardGap;
     qreal y = 0;
 

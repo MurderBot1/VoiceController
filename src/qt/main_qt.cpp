@@ -60,8 +60,8 @@ std::vector<float> resample_linear_local(const std::vector<float>& in, int from_
 
 // Child-process benchmark: warm STT latency on one backend. Printed as "BENCH_MS <n>" (used by Assistant).
 int run_bench(const std::string& name) {
-    Backend b = Backend::Cpu;
-    if (!backend_from_name(name, &b)) {
+    vc::Backend b = vc::Backend::Cpu;
+    if (!vc::backend_from_name(name, &b)) {
         std::cout << "usage: --bench <cuda|coreml|cpu>" << std::endl;
         return 1;
     }

@@ -10,6 +10,7 @@
 
 #include <utility>
 
+#include "core/assistant.h"
 #include "qt/binding_capture.h"
 #include "qt/pages/conversations_page.h"
 #include "qt/pages/general_page.h"

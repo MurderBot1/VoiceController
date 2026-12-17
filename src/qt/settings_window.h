@@ -41,6 +41,8 @@ struct SettingsContext {
 class SettingsWindow : public QDialog {
     Q_OBJECT
 public:
+    using QDialog::show;  // keep QWidget::show() visible alongside the static show(bool first_run)
+
     explicit SettingsWindow(SettingsContext ctx, bool first_run, QWidget* parent = nullptr);
     ~SettingsWindow() override;
 

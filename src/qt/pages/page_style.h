@@ -16,8 +16,10 @@ struct Colors {
 
 inline Colors colors() {
     const auto& t = qt::theme();
-    return {t.bg,       t.card,      t.border,    t.text,     t.sub,          t.accent,   t.accent_hover, t.accent_text,
-            t.input_bg, t.input_border, t.track, t.ok,       t.danger,       t.hover_fill, t.disabled};
+    return {qt::color(t.bg),       qt::color(t.card),      qt::color(t.border),    qt::color(t.text),
+            qt::color(t.sub),      qt::color(t.accent),    qt::color(t.accent_hover), qt::color(t.accent_text),
+            qt::color(t.input_bg), qt::color(t.input_border), qt::color(t.track), qt::color(t.ok),
+            qt::color(t.danger),   qt::color(t.hover_fill), qt::color(t.disabled)};
 }
 
 inline QString hex(const QColor& c) { return c.name(); }

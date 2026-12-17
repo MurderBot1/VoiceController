@@ -8,10 +8,27 @@
 
 namespace vc::qt {
 
+// One palette colour: 0xRRGGBB like ui::Palette. Converts implicitly to unsigned (color()/hex_color()) and exposes
+// name()/"#rrggbb" for stylesheets (A10's pages and tests expect qt::Theme with these helpers).
+struct ThemeColor {
+    unsigned rgb = 0;
+    constexpr ThemeColor() = default;
+    constexpr ThemeColor(unsigned v) : rgb(v & 0xFFFFFFu) {}
+    constexpr operator unsigned() const { return rgb; }
+    QString name() const { return QColor::fromRgb(0xFF000000u | rgb).name(); }
+    ThemeColor& operator=(const QColor& c) {
+        rgb = c.rgb() & 0xFFFFFFu;
+        return *this;
+    }
+};
+
 struct Palette {
-    unsigned bg, card, border, text, sub, accent, accent_hover, accent_text, input_bg, input_border, track, ok, danger,
+    ThemeColor bg, card, border, text, sub, accent, accent_hover, accent_text, input_bg, input_border, track, ok, danger,
         hover_fill, disabled;
 };
+
+// A10 calls the palette "Theme"; both names refer to the same type.
+using Theme = Palette;
 
 constexpr Palette kLightPalette{
     0xF3F4F7,  // bg
@@ -43,8 +60,8 @@ const std::string& mode();
 bool is_dark();  // resolved (system -> colour scheme from QStyleHints::colorScheme() on Qt 6.5+, palette fallback)
 const Palette& palette();
 
-// A10 alias: the active palette.
-inline const Palette& theme() { return palette(); }
+// A10 name for the active palette (defined in theme.cpp so tests can stub it).
+const Theme& theme();
 
 // QColor from a 0xRRGGBB palette value, optional alpha 0..1.
 QColor color(unsigned rgb, float alpha = 1.0f);

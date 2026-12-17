@@ -142,7 +142,7 @@ void SetupDialog::start_worker() {
     worker_ = std::thread([this, run_id] {
         core::init_worker_thread();
         auto last = std::chrono::steady_clock::now();
-        provision::ProgressFn progress = [this, run_id, &last](const std::string& what, double fraction) {
+        ProgressFn progress = [this, run_id, &last](const std::string& what, double fraction) {
             const auto now = std::chrono::steady_clock::now();
             if (fraction >= 0 && fraction < 1.0 &&
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count() < 100)

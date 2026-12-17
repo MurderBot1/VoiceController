@@ -2,6 +2,7 @@
 // worker thread and the services().host hooks (with a fake service table, no core::Assistant needed).
 #include <QAction>
 #include <QApplication>
+#include <QPushButton>
 #include <QThread>
 #include <QTimer>
 
