@@ -94,7 +94,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake pkg-config \
-            libcurl4-openssl-dev \
+            libcurl4-openssl-dev libglib2.0-dev \
             qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins \
             libgl1-mesa-dev libegl1-mesa-dev \
             libxkbcommon-dev libxkbcommon-x11-0 libdbus-1-dev \
@@ -151,7 +151,12 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
-      - name: Test
+      - name: Test (Linux, under Xvfb)
+        if: matrix.kind == 'linux'
+        run: xvfb-run -a ctest --test-dir build --output-on-failure
+
+      - name: Test (macOS)
+        if: matrix.kind != 'linux'
         run: ctest --test-dir build --output-on-failure
 
       - name: Smoke test the CLI
