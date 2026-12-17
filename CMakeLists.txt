@@ -46,6 +46,7 @@ if(MSVC)
 endif()
 
 enable_testing()
-add_executable(vc_tests tests/test_main.cpp)
+file(GLOB VC_TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
+add_executable(vc_tests ${VC_TEST_SOURCES})
 target_link_libraries(vc_tests PRIVATE vc_core)
 add_test(NAME vc_tests COMMAND vc_tests)

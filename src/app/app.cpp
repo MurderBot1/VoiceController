@@ -4,8 +4,11 @@
 #include <shellapi.h>
 
 #include "hw/backend_select.h"
+#include "agent/types.h"
+#include "app/secrets.h"
 #include "input/mouse_hook.h"
 #include "install/provision.h"
+#include "ui/settings.h"
 #include "util.h"
 #include "version.h"
 
@@ -15,6 +18,7 @@ constexpr UINT kCmdQuit = 1001;
 constexpr UINT kCmdOpenLogs = 1002;
 constexpr UINT kCmdOpenFolder = 1003;
 constexpr UINT kCmdToggleTts = 1004;
+constexpr UINT kCmdSettings = 1005;
 }  // namespace
 
 App::App() = default;
@@ -53,6 +57,8 @@ int App::run(HINSTANCE inst) {
         set_status(HudKind::Info, L"VoiceController is running", L"", L"Loading speech models...", 3);
     }
     log("VoiceController v%s started", VC_VERSION_STRING);
+    agent_ = std::make_unique<agent::Agent>(cfg_.max_tool_steps, registry_);
+    tools::register_builtin_tools(registry_);
     init_speech_async();
 
     MSG m;
@@ -122,6 +128,7 @@ void App::init_speech_async() {
             if (r.backend != Backend::Cpu && !gpu.empty()) backend_text_ += " (" + gpu + ")";
             tray_.set_tooltip(widen("VoiceController - " + backend_text_));
             set_status(HudKind::Info, L"Ready", L"", widen(backend_text_), 3);
+            if (!cfg_.setup_completed) open_settings(true);
         });
     });
 }
@@ -164,6 +171,7 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         switch (LOWORD(w)) {
         case kCmdQuit: DestroyWindow(hwnd_); break;
         case kCmdOpenLogs: ShellExecuteW(nullptr, L"open", (app_dir() / L"logs").c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
+        case kCmdSettings: open_settings(false); break;
         case kCmdOpenFolder: ShellExecuteW(nullptr, L"open", app_dir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
         case kCmdToggleTts:
             cfg_.tts_enabled = !cfg_.tts_enabled;
@@ -183,6 +191,7 @@ void App::show_menu() {
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, title.c_str());
     if (!backend_text_.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, widen(backend_text_).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kCmdSettings, L"Settings...");
     AppendMenuW(menu, MF_STRING | (cfg_.tts_enabled ? MF_CHECKED : 0), kCmdToggleTts, L"Voice feedback");
     AppendMenuW(menu, MF_STRING, kCmdOpenFolder, L"Open data folder");
     AppendMenuW(menu, MF_STRING, kCmdOpenLogs, L"Open logs folder");
@@ -209,6 +218,8 @@ void App::on_ptt(bool down, int button) {
             set_status(HudKind::Error, L"Microphone error", L"", widen(err), 6);
             return;
         }
+        capture_foreground();
+        cancel_ = false;
         press_tick_ = GetTickCount64();
         press_button_ = button;
         tray_.set_icon(Tray::Icon::Active);
@@ -251,18 +262,89 @@ void App::process_clip(std::vector<float> samples) {
     });
 }
 
-// Phase 2: echo the transcript (the AI agent replaces this in Phase 3).
-void App::handle_text(const std::string& text) {
-    std::wstring wtext = L"“" + widen(text) + L"”";
-    ui_post([this, wtext] { set_status(HudKind::Done, L"Heard", wtext, L"", cfg_.auto_hide_seconds + 2); });
-    if (cfg_.tts_enabled) speak("I heard: " + text);
+void App::capture_foreground() {
+    fg_ = {};
+    HWND fw = GetForegroundWindow();
+    if (!fw) return;
+    wchar_t title[256] = {};
+    GetWindowTextW(fw, title, ARRAYSIZE(title));
+    fg_.foreground_title = narrow(title);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fw, &pid);
+    if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t path[MAX_PATH];
+        DWORD n = MAX_PATH;
+        if (QueryFullProcessImageNameW(p, 0, path, &n)) fg_.foreground_process = narrow(std::filesystem::path(path).filename().wstring());
+        CloseHandle(p);
+    }
 }
 
+// Worker thread: transcript -> AI agent (tool-calling loop) -> HUD + spoken answer.
+void App::handle_text(const std::string& text) {
+    std::wstring quoted = L"“" + widen(text) + L"”";
+    ui_post([this, quoted] { set_status(HudKind::Thinking, L"Thinking...", quoted); });
+
+    std::string key = secrets::get_key(cfg_.provider);
+    bool needs_key = cfg_.provider != "ollama" && cfg_.provider != "custom";
+    if (needs_key && key.empty()) {
+        ui_post([this, quoted] {
+            set_status(HudKind::Error, L"No API key set", quoted, L"Open Settings from the tray icon and add your key.", 8);
+        });
+        return;
+    }
+    auto provider = agent::make_provider(cfg_.provider, cfg_.base_url, cfg_.model, key);
+
+    agent::RunHooks hooks;
+    hooks.cancel = &cancel_;
+    hooks.on_tool = [this, quoted](const std::string&, const std::string& summary) {
+        ui_post([this, quoted, summary] { set_status(HudKind::Running, L"Running", quoted, widen(summary)); });
+    };
+    hooks.confirm = [this](const std::string& what) { return confirm_action(what); };
+
+    agent_->set_max_steps(cfg_.max_tool_steps);
+    auto result = agent_->run(*provider, text, fg_, hooks);
+
+    if (!result.ok && result.rate_limited && cfg_.fallback_to_local && cfg_.provider != "ollama") {
+        log("rate limited by %s; falling back to local Ollama (%s)", cfg_.provider.c_str(), cfg_.local_model.c_str());
+        ui_post([this, quoted] { set_status(HudKind::Thinking, L"Rate limited - using local model...", quoted); });
+        auto local = agent::make_provider("ollama", cfg_.local_base_url, cfg_.local_model, "");
+        result = agent_->run(*local, text, fg_, hooks);
+    }
+
+    if (result.ok) {
+        std::wstring ans = widen(result.answer);
+        ui_post([this, quoted, ans] { set_status(HudKind::Done, L"Done", quoted, ans, cfg_.auto_hide_seconds + 2); });
+        if (cfg_.tts_enabled) speak(result.answer);
+    } else if (result.error != "cancelled") {
+        std::wstring err = widen(result.error);
+        std::wstring head = result.rate_limited ? L"Rate limit reached - try again shortly" : L"Something went wrong";
+        ui_post([this, quoted, err, head] { set_status(HudKind::Error, head, quoted, err, 9); });
+    }
+}
+
+void App::open_settings(bool first_run) {
+    SettingsWindow::open(inst_, cfg_, hw_, first_run, [this](const Config& c) {
+        bool backend_changed = c.backend_override != cfg_.backend_override;
+        cfg_ = c;
+        apply_config();
+        if (!cfg_.tts_enabled) player_.stop();
+        if (backend_changed) {
+            set_status(HudKind::Info, L"Restarting to apply the speech engine change...", L"", L"", 2);
+            relaunch();
+        } else {
+            set_status(HudKind::Info, L"Settings saved", L"", L"", 2);
+        }
+    });
+}
 void App::speak(const std::string& text) {
     if (!speech_.tts_ready() || quitting_) return;
     std::vector<float> audio;
     int rate = 0;
     if (speech_.synthesize(text, cfg_.tts_speaker, (float)cfg_.tts_speed, audio, rate)) player_.play(audio, rate);
 }
+
+
+// Phase 4 replaces this with the real confirmation dialog.
+bool App::confirm_action(const std::string&) { return false; }
 
 }  // namespace vc

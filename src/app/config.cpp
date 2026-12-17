@@ -75,6 +75,8 @@ Config Config::load() {
         get(l, "model", c.model);
         get(l, "max_tool_steps", c.max_tool_steps);
         get(l, "fallback_to_local", c.fallback_to_local);
+        get(l, "local_base_url", c.local_base_url);
+        get(l, "local_model", c.local_model);
     }
     if (j.contains("update")) {
         auto& u = j["update"];
@@ -99,7 +101,8 @@ bool Config::save() const {
                      {"failed_backends", failed_backends}, {"backend_attempt", backend_attempt}};
     j["tts"] = {{"enabled", tts_enabled}, {"speaker", tts_speaker}, {"speed", tts_speed}};
     j["llm"] = {{"provider", provider}, {"base_url", base_url}, {"model", model},
-                {"max_tool_steps", max_tool_steps}, {"fallback_to_local", fallback_to_local}};
+                {"max_tool_steps", max_tool_steps}, {"fallback_to_local", fallback_to_local},
+                {"local_base_url", local_base_url}, {"local_model", local_model}};
     j["update"] = {{"mode", update_mode}, {"channel", update_channel}};
     j["autostart"] = autostart;
     j["debug_save_audio"] = debug_save_audio;

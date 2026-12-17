@@ -34,6 +34,8 @@ struct Config {
     std::string model = "qwen3.5:9b";
     int max_tool_steps = 5;
     bool fallback_to_local = false;
+    std::string local_base_url = "http://localhost:11434";  // used when falling back from a rate-limited cloud provider
+    std::string local_model = "qwen3.5:9b";
 
     // update / install
     std::string update_mode = "auto";  // auto | notify | off

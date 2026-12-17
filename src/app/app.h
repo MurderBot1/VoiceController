@@ -6,11 +6,13 @@
 #include <string>
 #include <thread>
 
+#include "agent/runner.h"
 #include "app/config.h"
 #include "audio/player.h"
 #include "audio/recorder.h"
 #include "hw/gpu_detect.h"
 #include "speech/speech_engine.h"
+#include "tools/registry.h"
 #include "ui/overlay.h"
 #include "ui/tray.h"
 
@@ -30,6 +32,9 @@ private:
     void handle_text(const std::string& text);  // worker thread
     void speak(const std::string& text);        // worker thread, blocking
     void show_menu();
+    void open_settings(bool first_run);
+    void capture_foreground();
+    bool confirm_action(const std::string& description);  // worker thread; blocks for the user
     void apply_config();
     void init_speech_async();
     void relaunch();
@@ -53,6 +58,10 @@ private:
     ULONGLONG press_tick_ = 0;
     int press_button_ = 0;
     std::atomic<bool> busy_{false};
+    std::atomic<bool> cancel_{false};
+    tools::Registry registry_;
+    std::unique_ptr<agent::Agent> agent_;
+    agent::RunContext fg_;
 };
 
 constexpr UINT WM_VC_PTT = WM_APP + 2;   // wParam 1/0 down/up, lParam button
