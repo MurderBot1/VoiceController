@@ -3,7 +3,9 @@
 #include <objbase.h>
 #include <shellapi.h>
 
+#include "hw/backend_select.h"
 #include "input/mouse_hook.h"
+#include "install/provision.h"
 #include "util.h"
 #include "version.h"
 
@@ -12,10 +14,17 @@ namespace {
 constexpr UINT kCmdQuit = 1001;
 constexpr UINT kCmdOpenLogs = 1002;
 constexpr UINT kCmdOpenFolder = 1003;
+constexpr UINT kCmdToggleTts = 1004;
 }  // namespace
 
 App::App() = default;
-App::~App() = default;
+
+App::~App() {
+    quitting_ = true;
+    player_.stop();
+    if (init_thread_.joinable()) init_thread_.join();
+    if (worker_.joinable()) worker_.join();
+}
 
 int App::run(HINSTANCE inst) {
     inst_ = inst;
@@ -38,13 +47,13 @@ int App::run(HINSTANCE inst) {
     apply_config();
 
     if (!mouse_hook::start(hwnd_, WM_VC_PTT)) {
-        overlay_.show(HudKind::Error, L"Mouse hook failed", L"", L"Push-to-talk is unavailable.", 6);
+        set_status(HudKind::Error, L"Mouse hook failed", L"", L"Push-to-talk is unavailable.", 6);
         tray_.set_icon(Tray::Icon::Error);
     } else {
-        overlay_.show(HudKind::Info, L"VoiceController is running",
-                      L"", L"Hold the mouse side button and speak.", 3);
+        set_status(HudKind::Info, L"VoiceController is running", L"", L"Loading speech models...", 3);
     }
     log("VoiceController v%s started", VC_VERSION_STRING);
+    init_speech_async();
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
@@ -58,6 +67,74 @@ int App::run(HINSTANCE inst) {
 void App::apply_config() {
     mouse_hook::configure(cfg_.ptt_button, cfg_.suppress_default_action);
     overlay_.configure(cfg_.corner, cfg_.opacity);
+}
+
+void App::set_status(HudKind kind, const std::wstring& status, const std::wstring& transcript,
+                     const std::wstring& detail, double autohide) {
+    overlay_.show(kind, status, transcript, detail, autohide);
+}
+
+void App::init_speech_async() {
+    init_thread_ = std::thread([this] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        hw_ = detect_hardware();
+        log("hardware: %s", describe_hardware(hw_).c_str());
+
+        // A crash while a GPU backend was initialising leaves a marker: treat that backend as failed.
+        if (!cfg_.backend_attempt.empty()) {
+            log("previous launch died while starting backend '%s'; marking it failed", cfg_.backend_attempt.c_str());
+            cfg_.failed_backends.push_back(cfg_.backend_attempt);
+            cfg_.backend_attempt.clear();
+            cfg_.save();
+        }
+        auto chain = plan_backends(hw_, cfg_);
+        Backend first = chain.front();
+        for (Backend b : chain)
+            if (provision::pack_installed(b)) { first = b; break; }
+        if (first != Backend::Cpu) { cfg_.backend_attempt = backend_name(first); cfg_.save(); }
+
+        auto r = speech_.init(chain, cfg_.tts_enabled);
+
+        if (!r.newly_failed.empty()) {
+            for (Backend b : r.newly_failed) cfg_.failed_backends.push_back(backend_name(b));
+        }
+        cfg_.backend_attempt.clear();
+        if (r.ok) cfg_.last_backend = backend_name(r.backend);
+        cfg_.save();
+
+        if (r.needs_restart && !quitting_) {
+            log("backend failed after load; relaunching to try the next one");
+            ui_post([this] { relaunch(); });
+            return;
+        }
+        ui_post([this, r] {
+            if (!r.ok) {
+                bool missing = !provision::stt_installed();
+                set_status(HudKind::Error, missing ? L"Speech models not installed" : L"Speech engine failed",
+                           L"", widen(r.error), 8);
+                tray_.set_icon(Tray::Icon::Error);
+                tray_.set_tooltip(L"VoiceController - speech unavailable");
+                return;
+            }
+            speech_ready_ = true;
+            std::string gpu = hw_.best() ? hw_.best()->name : "";
+            backend_text_ = std::string("Parakeet STT on ") + backend_label(r.backend);
+            if (r.backend != Backend::Cpu && !gpu.empty()) backend_text_ += " (" + gpu + ")";
+            tray_.set_tooltip(widen("VoiceController - " + backend_text_));
+            set_status(HudKind::Info, L"Ready", L"", widen(backend_text_), 3);
+        });
+    });
+}
+
+void App::relaunch() {
+    std::wstring cmd = L"\"" + exe_path().wstring() + L"\" --restarted";
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        DestroyWindow(hwnd_);
+    }
 }
 
 LRESULT CALLBACK App::wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -88,6 +165,11 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         case kCmdQuit: DestroyWindow(hwnd_); break;
         case kCmdOpenLogs: ShellExecuteW(nullptr, L"open", (app_dir() / L"logs").c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
         case kCmdOpenFolder: ShellExecuteW(nullptr, L"open", app_dir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
+        case kCmdToggleTts:
+            cfg_.tts_enabled = !cfg_.tts_enabled;
+            cfg_.save();
+            if (!cfg_.tts_enabled) player_.stop();
+            break;
         }
         return 0;
     case WM_DESTROY: PostQuitMessage(0); return 0;
@@ -99,7 +181,9 @@ void App::show_menu() {
     HMENU menu = CreatePopupMenu();
     std::wstring title = L"VoiceController v" + widen(VC_VERSION_STRING);
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, title.c_str());
+    if (!backend_text_.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, widen(backend_text_).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (cfg_.tts_enabled ? MF_CHECKED : 0), kCmdToggleTts, L"Voice feedback");
     AppendMenuW(menu, MF_STRING, kCmdOpenFolder, L"Open data folder");
     AppendMenuW(menu, MF_STRING, kCmdOpenLogs, L"Open logs folder");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -114,16 +198,21 @@ void App::show_menu() {
 
 void App::on_ptt(bool down, int button) {
     if (down) {
+        player_.stop();  // barge-in: pressing the button interrupts speech
         if (recorder_.recording() || busy_) return;
+        if (!speech_ready_) {
+            set_status(HudKind::Info, L"Still loading speech models...", L"", L"Try again in a moment.", 2.5);
+            return;
+        }
         std::string err;
         if (!recorder_.start(&err)) {
-            overlay_.show(HudKind::Error, L"Microphone error", L"", widen(err), 6);
+            set_status(HudKind::Error, L"Microphone error", L"", widen(err), 6);
             return;
         }
         press_tick_ = GetTickCount64();
         press_button_ = button;
         tray_.set_icon(Tray::Icon::Active);
-        overlay_.show(HudKind::Listening, L"Listening...");
+        set_status(HudKind::Listening, L"Listening...");
         return;
     }
     if (!recorder_.recording() || button != press_button_) return;
@@ -140,12 +229,40 @@ void App::on_ptt(bool down, int button) {
 }
 
 void App::process_clip(std::vector<float> samples) {
-    double secs = samples.size() / (double)Recorder::kSampleRate;
-    auto wav = app_dir() / L"last_clip.wav";
-    write_wav16(wav.wstring(), samples, Recorder::kSampleRate);
-    wchar_t msg[160];
-    swprintf(msg, ARRAYSIZE(msg), L"Captured %.1f s of audio", secs);
-    overlay_.show(HudKind::Done, L"Recording captured", L"", msg, cfg_.auto_hide_seconds);
+    if (cfg_.debug_save_audio) write_wav16((app_dir() / L"last_clip.wav").wstring(), samples, Recorder::kSampleRate);
+    if (samples.size() < Recorder::kSampleRate / 5) {  // < 0.2 s of audio
+        overlay_.hide();
+        return;
+    }
+    busy_ = true;
+    set_status(HudKind::Transcribing, L"Transcribing...");
+    if (worker_.joinable()) worker_.join();
+    worker_ = std::thread([this, samples = std::move(samples)] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        auto t0 = GetTickCount64();
+        std::string text = speech_.transcribe(samples);
+        log("STT %llu ms: \"%s\"", (unsigned long long)(GetTickCount64() - t0), text.c_str());
+        if (text.empty()) {
+            ui_post([this] { set_status(HudKind::Info, L"Didn't catch that", L"", L"No speech detected.", 2.5); });
+        } else {
+            handle_text(text);
+        }
+        busy_ = false;
+    });
+}
+
+// Phase 2: echo the transcript (the AI agent replaces this in Phase 3).
+void App::handle_text(const std::string& text) {
+    std::wstring wtext = L"“" + widen(text) + L"”";
+    ui_post([this, wtext] { set_status(HudKind::Done, L"Heard", wtext, L"", cfg_.auto_hide_seconds + 2); });
+    if (cfg_.tts_enabled) speak("I heard: " + text);
+}
+
+void App::speak(const std::string& text) {
+    if (!speech_.tts_ready() || quitting_) return;
+    std::vector<float> audio;
+    int rate = 0;
+    if (speech_.synthesize(text, cfg_.tts_speaker, (float)cfg_.tts_speed, audio, rate)) player_.play(audio, rate);
 }
 
 }  // namespace vc

@@ -11,3 +11,4 @@ CMakeUserPresets.json
 .env
 config.json
 models/
+push.sh

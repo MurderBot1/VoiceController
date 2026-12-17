@@ -14,6 +14,12 @@ include(FetchContent)
 FetchContent_Declare(nlohmann_json
     URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz)
 FetchContent_MakeAvailable(nlohmann_json)
+# sherpa-onnx C API (headers + import lib only). The DLLs are NOT bundled: the exe delay-loads them from a
+# runtime "pack" that is downloaded on first run (CPU / CUDA / DirectML), keeping the release a single exe.
+set(SHERPA_VERSION "2.0.4")
+FetchContent_Declare(sherpa
+    URL https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_VERSION}/sherpa-onnx-v${SHERPA_VERSION}-win-x64-shared-MT-Release.tar.bz2)
+FetchContent_MakeAvailable(sherpa)
 
 configure_file(src/version.h.in ${CMAKE_BINARY_DIR}/generated/version.h @ONLY)
 
@@ -22,11 +28,13 @@ list(FILTER VC_SOURCES EXCLUDE REGEX "src/main\\.cpp$")
 
 # Everything except main.cpp lives in a library so tests can link it.
 add_library(vc_core STATIC ${VC_SOURCES})
-target_include_directories(vc_core PUBLIC src ${CMAKE_BINARY_DIR}/generated)
-target_compile_definitions(vc_core PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_include_directories(vc_core PUBLIC src ${CMAKE_BINARY_DIR}/generated ${sherpa_SOURCE_DIR}/include)
+target_compile_definitions(vc_core PUBLIC SHERPA_ONNX_BUILD_SHARED_LIBS UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(vc_core PUBLIC nlohmann_json::nlohmann_json
     user32 shell32 gdi32 ole32 oleaut32 advapi32 winhttp bcrypt d2d1 dwrite dxgi
     winmm shlwapi comctl32 uuid crypt32)
+target_link_libraries(vc_core PUBLIC ${sherpa_SOURCE_DIR}/lib/sherpa-onnx-c-api.lib delayimp)
+target_link_options(vc_core INTERFACE /DELAYLOAD:sherpa-onnx-c-api.dll)
 if(MSVC)
     target_compile_options(vc_core PUBLIC /W4 /permissive- /utf-8 /Zc:__cplusplus /wd4996)
 endif()
