@@ -26,11 +26,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install libcurl (Linux)
+      - name: Install libcurl, X11/Xvfb test deps and GLib (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcurl4-openssl-dev
+          sudo apt-get install -y --no-install-recommends \
+            libcurl4-openssl-dev pkg-config \
+            xvfb xauth libx11-dev libxi-dev libxtst-dev \
+            libglib2.0-dev
 
       - name: Configure (Linux / macOS)
         if: runner.os != 'Windows'
@@ -40,8 +43,14 @@ jobs:
         if: runner.os != 'Windows'
         run: cmake --build build --parallel
 
-      - name: Test (Linux / macOS)
-        if: runner.os != 'Windows'
+      # Linux runs the whole suite under Xvfb so the X11 hotkey integration test (XTest key/button injection) is
+      # exercised instead of skipped; Qt offscreen tests are built and run by unix-app.yml (which installs Qt 6).
+      - name: Test (Linux, under Xvfb)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a ctest --test-dir build --output-on-failure
+
+      - name: Test (macOS)
+        if: runner.os == 'macOS'
         run: ctest --test-dir build --output-on-failure
 
       - name: Configure (Windows)
@@ -65,6 +74,13 @@ jobs:
           "$BIN" --detect
           "$BIN" --config-path
           "$BIN" --tool list
+
+      # Scripted end-to-end check: a local fake OpenAI-compatible provider drives the agent loop (one tool call +
+      # final answer) through `voicecontroller_cli --ask`, and `--tool list` is checked against the portable tool set.
+      - name: End-to-end check with a fake provider (Linux / macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: python3 tests/unix/e2e_fake_provider.py build/voicecontroller_cli
 
       - name: Upload CLI binary
         uses: actions/upload-artifact@v4
