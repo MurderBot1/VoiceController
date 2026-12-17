@@ -81,7 +81,7 @@ public:
             std::lock_guard<std::mutex> lk(mu_);
             if (running_) return true;
         }
-        PermissionStatus perms = mac::check_permissions();
+        mac::PermissionStatus perms = mac::check_permissions();
         if (!perms.ok()) {
             if (error) *error = mac::permission_problem_text(perms.accessibility, perms.input_monitoring);
             return false;
@@ -199,7 +199,7 @@ public:
     }
 
     std::string permission_problem() const override {
-        PermissionStatus perms = mac::check_permissions();
+        mac::PermissionStatus perms = mac::check_permissions();
         return mac::permission_problem_text(perms.accessibility, perms.input_monitoring);
     }
 
@@ -324,7 +324,7 @@ private:
         CFMachPortRef tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, mask,
                                              &MacHotkeyListener::tap_callback, this);
         if (!tap) {
-            PermissionStatus perms = mac::check_permissions();
+            mac::PermissionStatus perms = mac::check_permissions();
             std::string msg = mac::permission_problem_text(perms.accessibility, perms.input_monitoring);
             if (msg.empty())
                 msg = "could not create the macOS event tap (is Accessibility permission granted to VoiceController?)";
