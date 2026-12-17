@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "hw/backend_select.h"
 
@@ -35,6 +36,18 @@ bool install_tts(const ProgressFn& progress, const std::atomic<bool>* cancel, st
 bool extract_archive(const std::filesystem::path& archive, const std::filesystem::path& dest,
                      const std::vector<std::string>& patterns, int strip, const std::atomic<bool>* cancel,
                      std::string* err);
+
+struct EnsureResult {
+    bool ok = false;                       // CPU runtime + both models are present
+    std::string error;
+    std::vector<Backend> unavailable;      // GPU backends whose runtime pack could not be installed
+};
+
+// Makes sure everything needed to run is installed: the CPU runtime (always, as the guaranteed fallback),
+// the preferred GPU runtime for this machine (best effort, skippable via `skip_gpu`), and the STT/TTS models.
+// progress fraction is overall 0..1.
+EnsureResult ensure_all(const std::vector<Backend>& chain, const ProgressFn& progress, const std::atomic<bool>* cancel,
+                        const std::atomic<bool>* skip_gpu);
 
 }  // namespace provision
 }  // namespace vc

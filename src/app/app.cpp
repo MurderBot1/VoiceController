@@ -1,18 +1,21 @@
 #include "app/app.h"
 
 #include <objbase.h>
+#include <shellapi.h>
 
 #include <chrono>
 #include <future>
-#include <shellapi.h>
 
-#include "hw/backend_select.h"
 #include "agent/types.h"
 #include "app/secrets.h"
+#include "hw/backend_select.h"
 #include "input/mouse_hook.h"
+#include "install/installer.h"
 #include "install/provision.h"
+#include "tools/win_util.h"
 #include "ui/confirm.h"
 #include "ui/settings.h"
+#include "ui/setup_progress.h"
 #include "util.h"
 #include "version.h"
 
@@ -23,6 +26,13 @@ constexpr UINT kCmdOpenLogs = 1002;
 constexpr UINT kCmdOpenFolder = 1003;
 constexpr UINT kCmdToggleTts = 1004;
 constexpr UINT kCmdSettings = 1005;
+constexpr UINT kCmdCheckUpdate = 1006;
+constexpr UINT kCmdInstallUpdate = 1007;
+constexpr UINT kCmdRepair = 1008;
+
+constexpr UINT_PTR kTimerUpdateFirst = 101;   // one-shot shortly after startup
+constexpr UINT_PTR kTimerUpdatePeriodic = 102;  // every 6 hours
+constexpr UINT_PTR kTimerApplyUpdate = 103;   // retry applying while busy
 }  // namespace
 
 App::App() = default;
@@ -32,12 +42,15 @@ App::~App() {
     player_.stop();
     if (init_thread_.joinable()) init_thread_.join();
     if (worker_.joinable()) worker_.join();
+    if (update_thread_.joinable()) update_thread_.join();
 }
 
 int App::run(HINSTANCE inst) {
     inst_ = inst;
     cfg_ = Config::load();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    std::wstring cmdline = GetCommandLineW();
+    post_update_ = cmdline.find(L"--post-update") != std::wstring::npos;
 
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = wnd_proc;
@@ -53,17 +66,24 @@ int App::run(HINSTANCE inst) {
     overlay_.set_level_source([this] { return recorder_.level(); });
     tray_.create(hwnd_, WM_VC_TRAY);
     apply_config();
+    log("VoiceController v%s started (%s)", VC_VERSION_STRING, install::is_dev_build() ? "dev build" : "installed");
+
+    std::thread([] { install::cleanup_old_exe(); }).detach();
 
     if (!mouse_hook::start(hwnd_, WM_VC_PTT)) {
         set_status(HudKind::Error, L"Mouse hook failed", L"", L"Push-to-talk is unavailable.", 6);
         tray_.set_icon(Tray::Icon::Error);
-    } else {
-        set_status(HudKind::Info, L"VoiceController is running", L"", L"Loading speech models...", 3);
     }
-    log("VoiceController v%s started", VC_VERSION_STRING);
     agent_ = std::make_unique<agent::Agent>(cfg_.max_tool_steps, registry_);
     tools::register_builtin_tools(registry_);
-    init_speech_async();
+
+    begin_startup();
+
+    // Update checks: shortly after start, then every 6 hours.
+    if (!install::is_dev_build() && cfg_.update_mode != "off") {
+        SetTimer(hwnd_, kTimerUpdateFirst, 20 * 1000, nullptr);
+        SetTimer(hwnd_, kTimerUpdatePeriodic, 6 * 60 * 60 * 1000, nullptr);
+    }
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
@@ -72,6 +92,37 @@ int App::run(HINSTANCE inst) {
     }
     mouse_hook::stop();
     return 0;
+}
+
+// First-run / repair flow, then load the speech engine.
+void App::begin_startup() {
+    hw_ = detect_hardware();
+    log("hardware: %s", describe_hardware(hw_).c_str());
+
+    // Backends that failed on an older app version get a fresh chance after an update.
+    if (cfg_.failed_backends_app_version != VC_VERSION_STRING) {
+        cfg_.failed_backends.clear();
+        cfg_.failed_backends_app_version = VC_VERSION_STRING;
+        cfg_.save();
+    }
+
+    bool components = provision::pack_installed(Backend::Cpu) && provision::stt_installed() && provision::tts_installed();
+    if (cfg_.setup_completed && components) {
+        if (post_update_) set_status(HudKind::Info, L"Updated to v" + widen(VC_VERSION_STRING), L"", L"Loading speech models...", 4);
+        else set_status(HudKind::Info, L"VoiceController is running", L"", L"Loading speech models...", 3);
+        init_speech_async();
+        return;
+    }
+
+    // Not set up yet (or something was deleted): download components with a progress window.
+    auto chain = plan_backends(hw_, cfg_);
+    SetupProgress::run(inst_, chain, [this](bool ok, std::vector<Backend> unavailable) {
+        if (!ok) { DestroyWindow(hwnd_); return; }
+        for (Backend b : unavailable) cfg_.failed_backends.push_back(backend_name(b));
+        cfg_.save();
+        init_speech_async();
+        if (!cfg_.setup_completed) open_settings(true);
+    });
 }
 
 void App::apply_config() {
@@ -85,10 +136,9 @@ void App::set_status(HudKind kind, const std::wstring& status, const std::wstrin
 }
 
 void App::init_speech_async() {
+    if (init_thread_.joinable()) init_thread_.join();
     init_thread_ = std::thread([this] {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        hw_ = detect_hardware();
-        log("hardware: %s", describe_hardware(hw_).c_str());
 
         // A crash while a GPU backend was initialising leaves a marker: treat that backend as failed.
         if (!cfg_.backend_attempt.empty()) {
@@ -98,6 +148,24 @@ void App::init_speech_async() {
             cfg_.save();
         }
         auto chain = plan_backends(hw_, cfg_);
+
+        // Repair/refresh: fetch any missing runtime pack or model (silent when everything is already present).
+        std::atomic<bool> never{false};
+        auto ens = provision::ensure_all(chain, [this](const std::string& what, double f) {
+            char pct[16] = "";
+            if (f >= 0) snprintf(pct, sizeof(pct), "  %.0f%%", f * 100);
+            std::wstring w = widen(what + pct);
+            ui_post([this, w] { set_status(HudKind::Info, L"Setting up speech", L"", w); });
+        }, &quitting_, &never);
+        for (Backend b : ens.unavailable) {
+            cfg_.failed_backends.push_back(backend_name(b));
+            chain = plan_backends(hw_, cfg_);
+        }
+
+        chain = plan_backends(hw_, cfg_);
+        run_benchmarks_if_needed(chain);
+        chain = order_by_bench(chain, cfg_);
+
         Backend first = chain.front();
         for (Backend b : chain)
             if (provision::pack_installed(b)) { first = b; break; }
@@ -105,9 +173,7 @@ void App::init_speech_async() {
 
         auto r = speech_.init(chain, cfg_.tts_enabled);
 
-        if (!r.newly_failed.empty()) {
-            for (Backend b : r.newly_failed) cfg_.failed_backends.push_back(backend_name(b));
-        }
+        for (Backend b : r.newly_failed) cfg_.failed_backends.push_back(backend_name(b));
         cfg_.backend_attempt.clear();
         if (r.ok) cfg_.last_backend = backend_name(r.backend);
         cfg_.save();
@@ -119,9 +185,7 @@ void App::init_speech_async() {
         }
         ui_post([this, r] {
             if (!r.ok) {
-                bool missing = !provision::stt_installed();
-                set_status(HudKind::Error, missing ? L"Speech models not installed" : L"Speech engine failed",
-                           L"", widen(r.error), 8);
+                set_status(HudKind::Error, L"Speech engine failed", L"", widen(r.error + " - use tray > Repair downloads"), 10);
                 tray_.set_icon(Tray::Icon::Error);
                 tray_.set_tooltip(L"VoiceController - speech unavailable");
                 return;
@@ -131,14 +195,13 @@ void App::init_speech_async() {
             backend_text_ = std::string("Parakeet STT on ") + backend_label(r.backend);
             if (r.backend != Backend::Cpu && !gpu.empty()) backend_text_ += " (" + gpu + ")";
             tray_.set_tooltip(widen("VoiceController - " + backend_text_));
-            set_status(HudKind::Info, L"Ready", L"", widen(backend_text_), 3);
-            if (!cfg_.setup_completed) open_settings(true);
+            set_status(HudKind::Info, L"Ready", L"", L"Hold the mouse side button and speak.  " + widen(backend_text_), 4);
         });
     });
 }
 
-void App::relaunch() {
-    std::wstring cmd = L"\"" + exe_path().wstring() + L"\" --restarted";
+void App::relaunch(const wchar_t* flag) {
+    std::wstring cmd = L"\"" + exe_path().wstring() + L"\" " + flag;
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
@@ -171,6 +234,11 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_VC_TRAY:
         if (LOWORD(l) == WM_RBUTTONUP || LOWORD(l) == WM_CONTEXTMENU || LOWORD(l) == WM_LBUTTONUP) show_menu();
         return 0;
+    case WM_TIMER:
+        if (w == kTimerUpdateFirst) { KillTimer(hwnd_, kTimerUpdateFirst); check_for_updates(false); }
+        else if (w == kTimerUpdatePeriodic) check_for_updates(false);
+        else if (w == kTimerApplyUpdate) try_apply_pending_update();
+        return 0;
     case WM_COMMAND:
         switch (LOWORD(w)) {
         case kCmdQuit: DestroyWindow(hwnd_); break;
@@ -181,6 +249,17 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
             cfg_.tts_enabled = !cfg_.tts_enabled;
             cfg_.save();
             if (!cfg_.tts_enabled) player_.stop();
+            break;
+        case kCmdCheckUpdate: check_for_updates(true); break;
+        case kCmdInstallUpdate:
+            if (pending_.available) check_for_updates(true, true);
+            break;
+        case kCmdRepair:
+            // Forget cached GPU failures and re-run the download/verify step with the progress window.
+            cfg_.failed_backends.clear();
+            cfg_.save();
+            speech_ready_ = false;
+            begin_startup();
             break;
         }
         return 0;
@@ -195,8 +274,12 @@ void App::show_menu() {
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, title.c_str());
     if (!backend_text_.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, widen(backend_text_).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    if (pending_.available)
+        AppendMenuW(menu, MF_STRING, kCmdInstallUpdate, (L"Install update v" + widen(pending_.version) + L" and restart").c_str());
     AppendMenuW(menu, MF_STRING, kCmdSettings, L"Settings...");
     AppendMenuW(menu, MF_STRING | (cfg_.tts_enabled ? MF_CHECKED : 0), kCmdToggleTts, L"Voice feedback");
+    AppendMenuW(menu, MF_STRING, kCmdCheckUpdate, L"Check for updates");
+    AppendMenuW(menu, MF_STRING, kCmdRepair, L"Repair downloads");
     AppendMenuW(menu, MF_STRING, kCmdOpenFolder, L"Open data folder");
     AppendMenuW(menu, MF_STRING, kCmdOpenLogs, L"Open logs folder");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -332,6 +415,7 @@ void App::open_settings(bool first_run) {
         cfg_ = c;
         apply_config();
         if (!cfg_.tts_enabled) player_.stop();
+        if (running_from_install_dir()) install::set_autostart(cfg_.autostart);
         if (backend_changed) {
             set_status(HudKind::Info, L"Restarting to apply the speech engine change...", L"", L"", 2);
             relaunch();
@@ -340,13 +424,13 @@ void App::open_settings(bool first_run) {
         }
     });
 }
+
 void App::speak(const std::string& text) {
     if (!speech_.tts_ready() || quitting_) return;
     std::vector<float> audio;
     int rate = 0;
     if (speech_.synthesize(text, cfg_.tts_speaker, (float)cfg_.tts_speed, audio, rate)) player_.play(audio, rate);
 }
-
 
 // Worker thread: ask the user on the UI thread and block for the answer (denied on timeout).
 bool App::confirm_action(const std::string& description) {
@@ -360,6 +444,129 @@ bool App::confirm_action(const std::string& description) {
     while (fut.wait_for(std::chrono::milliseconds(200)) != std::future_status::ready)
         if (quitting_) return false;
     return fut.get();
+}
+
+// ------------------------------------------------------------------------------------------ updates
+
+bool App::idle() const {
+    return !busy_ && !recorder_.recording() && !SettingsWindow::is_open() && !player_.playing();
+}
+
+void App::check_for_updates(bool manual, bool install_now) {
+    if (update_busy_.exchange(true)) return;
+    if (install::is_dev_build()) {
+        update_busy_ = false;
+        if (manual) set_status(HudKind::Info, L"Development build", L"", L"Auto-update is disabled for local builds.", 4);
+        return;
+    }
+    if (manual) set_status(HudKind::Info, L"Checking for updates...");
+    if (update_thread_.joinable()) update_thread_.join();
+    update_thread_ = std::thread([this, manual, install_now] {
+        updater::UpdateInfo info;
+        std::string err;
+        bool ok = updater::check_latest(VC_VERSION_STRING, cfg_.update_channel == "beta", &info, &err);
+        if (!ok) {
+            log("update check failed: %s", err.c_str());
+            ui_post([this, manual, err] {
+                update_busy_ = false;
+                if (manual) set_status(HudKind::Error, L"Update check failed", L"", widen(err), 5);
+            });
+            return;
+        }
+        if (!info.available) {
+            ui_post([this, manual] {
+                update_busy_ = false;
+                pending_ = {};
+                if (manual) set_status(HudKind::Done, L"You're up to date", L"", L"VoiceController v" + widen(VC_VERSION_STRING), 3);
+            });
+            return;
+        }
+        log("update available: %s (current %s)", info.tag.c_str(), VC_VERSION_STRING);
+        bool auto_install = install_now || cfg_.update_mode == "auto";
+        if (!auto_install) {
+            ui_post([this, info] {
+                update_busy_ = false;
+                pending_ = info;
+                set_status(HudKind::Info, L"Update available: v" + widen(info.version), L"", L"Open the tray menu to install it.", 6);
+            });
+            return;
+        }
+        std::filesystem::path staged;
+        bool dl = updater::download_verified(info, nullptr, &quitting_, &staged, &err);
+        ui_post([this, info, dl, staged, err] {
+            update_busy_ = false;
+            if (!dl) {
+                log("update download failed: %s", err.c_str());
+                set_status(HudKind::Error, L"Update failed", L"", widen(err), 6);
+                return;
+            }
+            pending_ = info;
+            staged_ = staged;
+            try_apply_pending_update();
+        });
+    });
+}
+
+void App::try_apply_pending_update() {
+    if (staged_.empty()) { KillTimer(hwnd_, kTimerApplyUpdate); return; }
+    if (!idle()) {  // never swap the exe in the middle of a command; try again in a minute
+        SetTimer(hwnd_, kTimerApplyUpdate, 60 * 1000, nullptr);
+        return;
+    }
+    KillTimer(hwnd_, kTimerApplyUpdate);
+    std::string err;
+    if (!updater::apply_staged(staged_, &err)) {
+        log("applying update failed: %s", err.c_str());
+        set_status(HudKind::Error, L"Update could not be installed", L"", widen(err), 6);
+        std::error_code ec;
+        std::filesystem::remove(staged_, ec);
+        staged_.clear();
+        return;
+    }
+    log("update to %s installed; restarting", pending_.tag.c_str());
+    set_status(HudKind::Info, L"Updating to v" + widen(pending_.version) + L"...", L"", L"Restarting", 3);
+    staged_.clear();
+    std::wstring cmd = L"\"" + install_exe_path().wstring() + L"\" --post-update";
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        DestroyWindow(hwnd_);
+    }
+}
+
+// Auto mode only: measure each candidate backend once (in a child process, so a crashing GPU driver cannot take the
+// app down and so each gets a clean runtime) and remember the results for this hardware + app version.
+void App::run_benchmarks_if_needed(const std::vector<Backend>& chain) {
+    if (cfg_.backend_override != "auto") return;
+    bool has_gpu_candidate = false;
+    for (Backend b : chain) if (b != Backend::Cpu && provision::pack_installed(b)) has_gpu_candidate = true;
+    if (!has_gpu_candidate) return;
+
+    std::string key = (hw_.best() ? hw_.best()->name : std::string("none")) + "|" + VC_VERSION_STRING;
+    if (cfg_.bench_key == key && cfg_.bench_ms.count("cpu")) return;
+
+    ui_post([this] { set_status(HudKind::Info, L"Optimizing for your hardware", L"", L"One-time speed test of the available speech engines..."); });
+    cfg_.bench_ms.clear();
+    cfg_.bench_key = key;
+    std::vector<Backend> todo;
+    for (Backend b : chain) if (b != Backend::Cpu && provision::pack_installed(b)) todo.push_back(b);
+    todo.push_back(Backend::Cpu);
+    for (Backend b : todo) {
+        if (quitting_) return;
+        auto r = tools::run_process_capture(L"\"" + exe_path().wstring() + L"\" --bench " + widen(backend_name(b)), 120000, 400);
+        auto pos = r.output.find("BENCH_MS ");
+        if (pos != std::string::npos) {
+            double ms = atof(r.output.c_str() + pos + 9);
+            cfg_.bench_ms[backend_name(b)] = ms;
+            log("benchmark %s: %.0f ms", backend_name(b), ms);
+        } else {
+            log("benchmark %s failed (%s): %s", backend_name(b), r.timed_out ? "timeout" : "error", r.output.c_str());
+            if (b != Backend::Cpu) cfg_.failed_backends.push_back(backend_name(b));
+        }
+    }
+    cfg_.save();
 }
 
 }  // namespace vc

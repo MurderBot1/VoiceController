@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <objbase.h>
 
+#include <algorithm>
 #include <chrono>
 #include <string>
 
@@ -97,7 +98,12 @@ int cmd_selftest(const Config& cfg) {
     auto pcm16 = resample_linear(speech, rate, 16000);
     t0 = std::chrono::steady_clock::now();
     std::string text = eng.transcribe(pcm16);
-    out("STT (" + std::to_string(ms()) + " ms): \"" + text + "\"");
+    out("STT first call (" + std::to_string(ms()) + " ms): \"" + text + "\"");
+    for (int i = 0; i < 3; ++i) {
+        t0 = std::chrono::steady_clock::now();
+        eng.transcribe(pcm16);
+        out("STT warm call " + std::to_string(i + 1) + ": " + std::to_string(ms()) + " ms");
+    }
     out("expected: \"" + phrase + "\"");
     return text.empty() ? 4 : 0;
 }
@@ -148,6 +154,32 @@ int cmd_ask(const Config& cfg, int argc, wchar_t** argv) {
     return r.ok ? 0 : 5;
 }
 
+// Child-process benchmark: warm STT latency on one backend. Printed as "BENCH_MS <n>".
+int cmd_bench(int argc, wchar_t** argv) {
+    Backend b = Backend::Cpu;
+    if (argc < 3 || !backend_from_name(narrow(argv[2]), &b)) { out("usage: --bench <cuda|directml|cpu>"); return 1; }
+    SpeechEngine eng;
+    auto r = eng.init({b}, true);
+    if (!r.ok || r.backend != b) { out("BENCH_FAIL " + r.error); return 2; }
+    std::vector<float> speech;
+    int rate = 0;
+    if (!eng.synthesize("Open notepad and type hello world, then turn the volume down to thirty percent.", 3, 1.0f, speech, rate)) {
+        out("BENCH_FAIL tts");
+        return 3;
+    }
+    auto pcm = resample_linear(speech, rate, 16000);
+    eng.transcribe(pcm);  // warm-up (graph compilation, allocator)
+    std::vector<long long> t;
+    for (int i = 0; i < 3; ++i) {
+        auto t0 = std::chrono::steady_clock::now();
+        eng.transcribe(pcm);
+        t.push_back(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+    }
+    std::sort(t.begin(), t.end());
+    out("BENCH_MS " + std::to_string(t[1]));
+    return 0;
+}
+
 }  // namespace
 
 int run_cli(int argc, wchar_t** argv) {
@@ -158,6 +190,7 @@ int run_cli(int argc, wchar_t** argv) {
     if (a == L"--provision") return cmd_provision(cli_config(argc, argv));
     if (a == L"--selftest") return cmd_selftest(cli_config(argc, argv));
     if (a == L"--tool") return cmd_tool(argc, argv);
+    if (a == L"--bench") return cmd_bench(argc, argv);
     if (a == L"--ask") return cmd_ask(cli_config(argc, argv), argc, argv);
     return -1;
 }

@@ -214,4 +214,37 @@ bool install_tts(const ProgressFn& p, const std::atomic<bool>* c, std::string* e
     return install_model(kTtsModel, tts_dir(), tts_installed, p, c, e);
 }
 
+EnsureResult ensure_all(const std::vector<Backend>& chain, const ProgressFn& progress, const std::atomic<bool>* cancel,
+                        const std::atomic<bool>* skip_gpu) {
+    EnsureResult res;
+    struct Step { double base, weight; };
+    auto scaled = [&](Step s) {
+        return [=](const std::string& what, double f) { if (progress) progress(what, f < 0 ? s.base : s.base + s.weight * f); };
+    };
+    std::string err;
+
+    // 1. CPU runtime: the guaranteed fallback.
+    if (!install_pack(Backend::Cpu, scaled({0.00, 0.04}), cancel, &err)) { res.error = "Speech runtime: " + err; return res; }
+
+    // 2. Preferred GPU runtime (best effort).
+    for (Backend b : chain) {
+        if (b == Backend::Cpu) break;
+        if (pack_installed(b)) break;
+        if (skip_gpu && skip_gpu->load()) { res.unavailable.push_back(b); continue; }
+        std::string gerr;
+        if (progress) progress(std::string("Downloading ") + backend_label(b) + " runtime", 0.04);
+        if (install_pack(b, scaled({0.04, 0.12}), skip_gpu ? skip_gpu : cancel, &gerr)) break;
+        log("GPU runtime %s unavailable: %s", backend_name(b), gerr.c_str());
+        res.unavailable.push_back(b);
+        if (cancel && cancel->load()) { res.error = "cancelled"; return res; }
+    }
+
+    // 3. Models
+    if (!install_stt(scaled({0.16, 0.70}), cancel, &err)) { res.error = "Speech model: " + err; return res; }
+    if (!install_tts(scaled({0.86, 0.14}), cancel, &err)) { res.error = "Voice model: " + err; return res; }
+    if (progress) progress("Ready", 1.0);
+    res.ok = true;
+    return res;
+}
+
 }  // namespace vc::provision

@@ -1,0 +1,55 @@
+name: Build DirectML runtime pack
+
+# Builds sherpa-onnx with the DirectML execution provider (AMD / Intel GPUs) and publishes it as the
+# `packs-v<version>` release asset that VoiceController downloads on demand. Run manually when the
+# bundled sherpa-onnx version changes (see SHERPA_VERSION in CMakeLists.txt / provision.cpp).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  SHERPA_VERSION: "2.0.4"
+
+jobs:
+  pack:
+    runs-on: windows-latest
+    steps:
+      - name: Fetch sherpa-onnx sources
+        shell: pwsh
+        run: git clone --depth 1 --branch "v$env:SHERPA_VERSION" https://github.com/k2-fsa/sherpa-onnx sherpa-src
+
+      - name: Configure
+        shell: pwsh
+        run: >
+          cmake -S sherpa-src -B sherpa-build -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+          -DSHERPA_ONNX_ENABLE_DIRECTML=ON -DSHERPA_ONNX_ENABLE_C_API=ON -DSHERPA_ONNX_ENABLE_BINARY=OFF
+          -DSHERPA_ONNX_ENABLE_TESTS=OFF -DSHERPA_ONNX_ENABLE_PYTHON=OFF -DSHERPA_ONNX_ENABLE_PORTAUDIO=OFF
+          -DSHERPA_ONNX_ENABLE_WEBSOCKET=OFF -DSHERPA_ONNX_USE_STATIC_CRT=ON
+          "-DCMAKE_INSTALL_PREFIX=$PWD/install"
+
+      - name: Build
+        run: cmake --build sherpa-build --config Release --parallel --target install
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pack | Out-Null
+          foreach ($f in 'sherpa-onnx-c-api.dll','onnxruntime.dll','DirectML.dll') {
+            Copy-Item "install/lib/$f" pack/
+          }
+          Compress-Archive -Path pack/* -DestinationPath "sherpa-onnx-v$env:SHERPA_VERSION-directml-win-x64.zip"
+
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "packs-v$env:SHERPA_VERSION"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --prerelease --latest=false --title "Runtime packs (sherpa-onnx $env:SHERPA_VERSION)" `
+              --notes "Speech runtime packs downloaded on demand by VoiceController. Not an application release."
+          }
+          gh release upload $tag "sherpa-onnx-v$env:SHERPA_VERSION-directml-win-x64.zip" --clobber

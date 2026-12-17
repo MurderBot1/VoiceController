@@ -59,3 +59,25 @@ TEST(backend_plan_failed_and_override) {
     plan = vc::plan_backends(hw_with(0x1002, false), cfg);
     CHECK(plan.size() == 2 && plan[0] == vc::Backend::Cuda && plan[1] == vc::Backend::Cpu);
 }
+
+TEST(bench_ordering) {
+    vc::Config cfg;
+    std::vector<vc::Backend> chain = {vc::Backend::DirectML, vc::Backend::Cpu};
+    // no data: unchanged
+    CHECK(vc::order_by_bench(chain, cfg) == chain);
+    // GPU slower than CPU: CPU first and the slow GPU is dropped
+    cfg.bench_ms = {{"directml", 203}, {"cpu", 84}};
+    auto o = vc::order_by_bench(chain, cfg);
+    CHECK(o.size() == 1 && o[0] == vc::Backend::Cpu);
+    // GPU clearly faster: GPU first, CPU fallback
+    cfg.bench_ms = {{"directml", 30}, {"cpu", 84}};
+    o = vc::order_by_bench(chain, cfg);
+    CHECK(o.size() == 2 && o[0] == vc::Backend::DirectML && o[1] == vc::Backend::Cpu);
+    // only marginally faster (not < 80%): stay on CPU
+    cfg.bench_ms = {{"directml", 80}, {"cpu", 84}};
+    CHECK(vc::order_by_bench(chain, cfg)[0] == vc::Backend::Cpu);
+    // manual override is never reordered
+    cfg.backend_override = "directml";
+    cfg.bench_ms = {{"directml", 500}, {"cpu", 84}};
+    CHECK(vc::order_by_bench(chain, cfg) == chain);
+}

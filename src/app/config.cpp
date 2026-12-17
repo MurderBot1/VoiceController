@@ -60,7 +60,10 @@ Config Config::load() {
         get(h, "backend_override", c.backend_override);
         get(h, "last_backend", c.last_backend);
         get(h, "failed_backends", c.failed_backends);
+        get(h, "failed_backends_app_version", c.failed_backends_app_version);
         get(h, "backend_attempt", c.backend_attempt);
+        get(h, "bench_ms", c.bench_ms);
+        get(h, "bench_key", c.bench_key);
     }
     if (j.contains("tts")) {
         auto& t = j["tts"];
@@ -98,7 +101,8 @@ bool Config::save() const {
                          {"min_hold_ms", min_hold_ms}};
     j["overlay"] = {{"corner", corner}, {"auto_hide_seconds", auto_hide_seconds}, {"opacity", opacity}};
     j["hardware"] = {{"backend_override", backend_override}, {"last_backend", last_backend},
-                     {"failed_backends", failed_backends}, {"backend_attempt", backend_attempt}};
+                     {"failed_backends", failed_backends}, {"failed_backends_app_version", failed_backends_app_version},
+                     {"backend_attempt", backend_attempt}, {"bench_ms", bench_ms}, {"bench_key", bench_key}};
     j["tts"] = {{"enabled", tts_enabled}, {"speaker", tts_speaker}, {"speed", tts_speed}};
     j["llm"] = {{"provider", provider}, {"base_url", base_url}, {"model", model},
                 {"max_tool_steps", max_tool_steps}, {"fallback_to_local", fallback_to_local},

@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include <string>
 #include <vector>
 
@@ -21,7 +22,10 @@ struct Config {
     std::string backend_override = "auto";  // auto | cuda | directml | cpu
     std::string last_backend;               // informational
     std::vector<std::string> failed_backends;
+    std::string failed_backends_app_version;  // failures are forgiven after an app update
     std::string backend_attempt;            // crash marker: backend being tried when we died
+    std::map<std::string, double> bench_ms; // measured warm STT latency per backend (ms) for bench_key
+    std::string bench_key;                  // hardware + app version the measurements belong to
 
     // speech
     bool tts_enabled = true;
