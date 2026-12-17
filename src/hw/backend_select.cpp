@@ -3,11 +3,18 @@
 #include <algorithm>
 
 namespace vc {
+namespace {
+// Unified-memory Apple Silicon GPUs are reported by gpu_detect_unix.cpp as an "Apple ..." adapter with vendor Other.
+bool is_apple_silicon(const GpuInfo& g) {
+    return g.vendor == GpuVendor::Other && g.name.rfind("Apple", 0) == 0;
+}
+}  // namespace
 
 const char* backend_name(Backend b) {
     switch (b) {
     case Backend::Cuda: return "cuda";
     case Backend::DirectML: return "directml";
+    case Backend::CoreML: return "coreml";
     default: return "cpu";
     }
 }
@@ -17,6 +24,7 @@ std::string backend_label(Backend b) {
     switch (b) {
     case Backend::Cuda: return "CUDA (NVIDIA)";
     case Backend::DirectML: return "DirectML (AMD/Intel GPU)";
+    case Backend::CoreML: return "CoreML (Apple Silicon)";
     default: return "CPU";
     }
 }
@@ -24,6 +32,7 @@ std::string backend_label(Backend b) {
 bool backend_from_name(const std::string& s, Backend* out) {
     if (s == "cuda") { *out = Backend::Cuda; return true; }
     if (s == "directml") { *out = Backend::DirectML; return true; }
+    if (s == "coreml") { *out = Backend::CoreML; return true; }
     if (s == "cpu") { *out = Backend::Cpu; return true; }
     return false;
 }
@@ -34,7 +43,9 @@ std::vector<Backend> plan_backends(const HardwareInfo& hw, const Config& cfg) {
     if (cfg.backend_override != "auto" && backend_from_name(cfg.backend_override, &forced)) {
         chain.push_back(forced);
     } else if (const GpuInfo* g = hw.best()) {
-        switch (g->vendor) {
+        if (is_apple_silicon(*g)) {
+            chain.push_back(Backend::CoreML);
+        } else switch (g->vendor) {
         case GpuVendor::Nvidia:
             if (hw.cuda_driver_ok && hw.cuda_driver_version >= 12000) chain.push_back(Backend::Cuda);
             chain.push_back(Backend::DirectML);

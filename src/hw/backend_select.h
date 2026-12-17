@@ -7,9 +7,9 @@
 
 namespace vc {
 
-enum class Backend { Cuda, DirectML, Cpu };
+enum class Backend { Cuda, DirectML, CoreML, Cpu };
 
-const char* backend_name(Backend b);        // "cuda" | "directml" | "cpu"
+const char* backend_name(Backend b);        // "cuda" | "directml" | "coreml" | "cpu"
 const char* backend_provider(Backend b);    // sherpa/onnxruntime provider string
 std::string backend_label(Backend b);       // human readable
 bool backend_from_name(const std::string& s, Backend* out);
