@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>VC Browser Test</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 42rem; }
+    label { display: block; margin: 1rem 0 0.25rem; }
+    input[type="text"], input[type="password"] { padding: 0.4rem; width: 20rem; }
+    button, a { font-size: 1rem; }
+  </style>
+</head>
+<body>
+  <h1>VoiceController browser test page</h1>
+  <p>Use this page with a throwaway browser profile to check browser_snapshot, browser_click, browser_type,
+     browser_navigate and browser_get_text.</p>
+
+  <p><a id="docs-link" href="https://example.com/">Example link</a></p>
+
+  <p><button id="title-button" type="button">Change page title</button></p>
+
+  <label for="name-input">Your name</label>
+  <input id="name-input" type="text" placeholder="Type here">
+
+  <p><label><input id="agree-check" type="checkbox"> I agree (toggles the title)</label></p>
+
+  <label for="secret-input">Password (browser_type must refuse this)</label>
+  <input id="secret-input" type="password" placeholder="Never typed by the assistant">
+
+  <p id="status" role="status">Status: ready</p>
+
+  <script>
+    function setStatus(title) {
+      document.title = title;
+      document.getElementById('status').textContent = 'Status: ' + title;
+    }
+    document.getElementById('title-button').addEventListener('click', function () {
+      setStatus('VC Browser Test - clicked');
+    });
+    document.getElementById('agree-check').addEventListener('change', function (e) {
+      setStatus(e.target.checked ? 'VC Browser Test - checked' : 'VC Browser Test - unchecked');
+    });
+  </script>
+</body>
+</html>
