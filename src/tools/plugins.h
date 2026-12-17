@@ -16,6 +16,9 @@ struct LoadReport {
     std::vector<std::pair<std::string, std::string>> errors;      // {file name, reason} for manifests that were rejected
 };
 
+// Test hook: use `dir` instead of <app data>/tools (empty path restores the default).
+void set_tools_dir_for_tests(const std::filesystem::path& dir);
+
 // <app data>/tools (created on demand).
 std::filesystem::path tools_dir();
 

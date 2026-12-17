@@ -1,0 +1,19 @@
+{
+  "name": "word_count",
+  "description": "Count the words, lines and characters in a piece of text.",
+  "version": "1.0",
+  "parameters": {
+    "type": "object",
+    "properties": { "text": { "type": "string", "description": "The text to count" } },
+    "required": ["text"]
+  },
+  "tier": "safe",
+  "run": {
+    "type": "script",
+    "script": {
+      "language": "node",
+      "source": "const args = JSON.parse(require('fs').readFileSync(0, 'utf8'));\nconst t = args.text || '';\nconst words = t.split(/\\s+/).filter(Boolean).length;\nconsole.log(`${words} words, ${t.split('\\n').length} lines, ${[...t].length} characters`);\n"
+    },
+    "timeout_ms": 10000
+  }
+}

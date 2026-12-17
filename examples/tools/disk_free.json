@@ -1,0 +1,18 @@
+{
+  "name": "disk_free",
+  "description": "Report total, used and free disk space for a drive or folder (defaults to the home folder's drive).",
+  "version": "1.0",
+  "parameters": {
+    "type": "object",
+    "properties": { "path": { "type": "string", "description": "Drive or folder to check, e.g. C:\\ or /home. Optional." } }
+  },
+  "tier": "safe",
+  "run": {
+    "type": "script",
+    "script": {
+      "language": "python",
+      "source": "import json, os, shutil, sys\nargs = json.load(sys.stdin)\npath = args.get('path') or os.path.expanduser('~')\ntotal, used, free = shutil.disk_usage(path)\ngb = lambda n: round(n / 1024**3, 1)\nprint(f'{path}: {gb(free)} GB free of {gb(total)} GB ({gb(used)} GB used)')\n"
+    },
+    "timeout_ms": 10000
+  }
+}
