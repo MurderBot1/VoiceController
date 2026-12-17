@@ -144,7 +144,7 @@ bool osascript_ok(std::vector<std::string> args, std::string* out = nullptr) {
 std::vector<WindowEntry> list_mac_windows() {
     std::string out;
     if (!osascript_ok({kListWindowsScript}, &out)) return {};
-    return parse_mac_window_list(out);
+    return uniximpl::parse_mac_window_list(out);
 }
 
 bool mac_accessibility_ok() { return AXIsProcessTrusted(); }
@@ -545,13 +545,13 @@ void register_unix_input_tools(Registry& r) {
                };
                CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
                CGEventFlags all = (CGEventFlags)flags;
-               for (auto& m : h.mods) all |= mods[m].second;
-               for (auto& m : h.mods) post_key(src, mods[m].first, true, all);
+               for (auto& m : h.mods) all |= mods.at(m).second;
+               for (auto& m : h.mods) post_key(src, mods.at(m).first, true, all);
                if (!h.key.empty()) {
                    post_key(src, key, true, all);
                    post_key(src, key, false, all);
                }
-               for (auto it = h.mods.rbegin(); it != h.mods.rend(); ++it) post_key(src, mods[*it].first, false, 0);
+               for (auto it = h.mods.rbegin(); it != h.mods.rend(); ++it) post_key(src, mods.at(*it).first, false, 0);
                if (src) CFRelease(src);
                return "Pressed " + spec;
            },

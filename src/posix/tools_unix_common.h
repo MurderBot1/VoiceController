@@ -94,6 +94,9 @@ Argv build_clipboard_set(ClipboardBackend b);
 std::string x11_keysym_for_key(const std::string& canonical_key);
 std::string x11_modifier_keysym(const std::string& canonical_mod);
 
+// macOS System Events window list parsing ("process\ttitle" per line; defined in src/mac/tools_mac.mm).
+std::vector<WindowEntry> parse_mac_window_list(const std::string& out);
+
 // Linux window-manager / desktop text parsing.
 std::vector<WindowEntry> parse_wmctrl_lp(const std::string& out);
 std::map<int, std::string> parse_ps_comm(const std::string& out);

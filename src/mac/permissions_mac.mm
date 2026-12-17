@@ -3,6 +3,7 @@
 
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <crt_externs.h>
 #include <spawn.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -14,7 +15,7 @@ void open_system_settings(const char* url) {
     pid_t pid = 0;
     char* const argv[] = {const_cast<char*>("/usr/bin/open"), const_cast<char*>(url), nullptr};
     // Failure is non-fatal: the permission text in the UI still tells the user where to go.
-    posix_spawn(&pid, "/usr/bin/open", nullptr, nullptr, argv, environ);
+    posix_spawn(&pid, "/usr/bin/open", nullptr, nullptr, argv, *_NSGetEnviron());
 }
 
 }  // namespace
