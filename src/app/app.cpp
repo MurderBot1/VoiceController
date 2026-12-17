@@ -99,7 +99,7 @@ void App::open_settings(bool first_run) {
         if (running_from_install_dir()) install::set_autostart(cfg_.autostart);
         toast(core::CardKind::Info, backend_changed ? "Restarting to apply the speech engine change..." : "Settings saved", "", 2);
         if (backend_changed) relaunch();
-    });
+    }, assistant_ ? &assistant_->hotkeys() : nullptr);
 }
 
 void App::relaunch(const wchar_t* flag) {
