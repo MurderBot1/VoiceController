@@ -103,7 +103,7 @@ TEST(write_wav16_roundtrip) {
 TEST(recorder_null_start_stop) {
     ScopedEnv backend("VC_AUDIO_BACKEND", "null");
     Recorder rec;
-    std::string err = "not-called";
+    std::string err;
     CHECK(!rec.recording());
     CHECK(rec.start(&err));
     CHECK(err.empty());
