@@ -69,7 +69,7 @@ public:
     QRegion input_region() const;
     bool shows_selected_hint(int id) const;
     bool is_animated() const;
-    std::vector<float> meter_bars() const { return std::vector<float>(bars_, bars_ + kMeterBars); }
+    std::vector<float> meter_bars() const { return std::vector<float>(bars_, bars_ + sizeof(bars_) / sizeof(bars_[0])); }
     void set_clock_for_tests(std::function<long long()> now_ms);  // milliseconds; call before adding cards
     void tick_now();  // runs expiry + meter polling + animation repaint immediately (normally driven by the timer)
 

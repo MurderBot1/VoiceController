@@ -14,12 +14,14 @@ struct Colors {
         hover_fill, disabled;
 };
 
+inline QColor from_rgb(unsigned rgb) { return QColor::fromRgb(0xFF000000u | (rgb & 0xFFFFFFu)); }
+
 inline Colors colors() {
     const auto& t = qt::theme();
-    return {qt::color(t.bg),       qt::color(t.card),      qt::color(t.border),    qt::color(t.text),
-            qt::color(t.sub),      qt::color(t.accent),    qt::color(t.accent_hover), qt::color(t.accent_text),
-            qt::color(t.input_bg), qt::color(t.input_border), qt::color(t.track), qt::color(t.ok),
-            qt::color(t.danger),   qt::color(t.hover_fill), qt::color(t.disabled)};
+    return {from_rgb(t.bg),       from_rgb(t.card),      from_rgb(t.border),    from_rgb(t.text),
+            from_rgb(t.sub),      from_rgb(t.accent),    from_rgb(t.accent_hover), from_rgb(t.accent_text),
+            from_rgb(t.input_bg), from_rgb(t.input_border), from_rgb(t.track), from_rgb(t.ok),
+            from_rgb(t.danger),   from_rgb(t.hover_fill), from_rgb(t.disabled)};
 }
 
 inline QString hex(const QColor& c) { return c.name(); }
