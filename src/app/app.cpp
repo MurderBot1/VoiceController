@@ -546,7 +546,7 @@ void App::run_benchmarks_if_needed(const std::vector<Backend>& chain) {
     for (Backend b : chain) if (b != Backend::Cpu && provision::pack_installed(b)) has_gpu_candidate = true;
     if (!has_gpu_candidate) return;
 
-    std::string key = (hw_.best() ? hw_.best()->name : std::string("none")) + "|" + VC_VERSION_STRING;
+    std::string key = (hw_.best() ? hw_.best()->name : std::string("none")) + "|sherpa-" + provision::kSherpaVersion;  // speed depends on hardware + runtime, not the app version
     if (cfg_.bench_key == key && cfg_.bench_ms.count("cpu")) return;
 
     ui_post([this] { set_status(HudKind::Info, L"Optimizing for your hardware", L"", L"One-time speed test of the available speech engines..."); });

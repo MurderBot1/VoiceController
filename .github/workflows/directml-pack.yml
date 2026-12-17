@@ -45,6 +45,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           $tag = "packs-v$env:SHERPA_VERSION"
           gh release view $tag 2>$null

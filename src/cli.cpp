@@ -17,6 +17,7 @@
 #include "install/provision.h"
 #include "speech/speech_engine.h"
 #include "tools/registry.h"
+#include "ui/confirm.h"
 #include "util.h"
 #include "version.h"
 
@@ -180,6 +181,12 @@ int cmd_bench(int argc, wchar_t** argv) {
     return 0;
 }
 
+int cmd_show_confirm() {
+    bool allowed = show_confirm_dialog(GetModuleHandleW(nullptr), L"Run PowerShell:\nRemove-Item C:\\Temp\\old-logs -Recurse");
+    out(allowed ? "ALLOWED" : "DENIED");
+    return 0;
+}
+
 }  // namespace
 
 int run_cli(int argc, wchar_t** argv) {
@@ -191,6 +198,7 @@ int run_cli(int argc, wchar_t** argv) {
     if (a == L"--selftest") return cmd_selftest(cli_config(argc, argv));
     if (a == L"--tool") return cmd_tool(argc, argv);
     if (a == L"--bench") return cmd_bench(argc, argv);
+    if (a == L"--show-confirm") return cmd_show_confirm();
     if (a == L"--ask") return cmd_ask(cli_config(argc, argv), argc, argv);
     return -1;
 }
