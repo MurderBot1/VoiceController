@@ -253,6 +253,9 @@ int mac_keycode_for(const std::string& key, uint32_t* flags) {
         {"f9", 101}, {"f10", 109}, {"f11", 103}, {"f12", 111}, {"f13", 105}, {"f14", 107}, {"f15", 113},
         {"f16", 106}, {"f17", 64}, {"f18", 79}, {"f19", 80}, {"f20", 90}, {"home", 115}, {"pageup", 116},
         {"delete", 117}, {"end", 119}, {"pagedown", 121}, {"left", 123}, {"right", 124}, {"down", 125}, {"up", 126},
+        // Canonical binding key names (docs/XPLAT_ARCHITECTURE.md) for punctuation.
+        {"minus", 27}, {"equals", 24}, {"plus", 24}, {"comma", 43}, {"period", 47}, {"slash", 44},
+        {"backslash", 42}, {"semicolon", 41}, {"quote", 39}, {"leftbracket", 33}, {"rightbracket", 30}, {"grave", 50},
     };
     auto it = named.find(key);
     if (it != named.end()) return it->second;
