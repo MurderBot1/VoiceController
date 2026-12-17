@@ -1,16 +1,21 @@
 #include "cli.h"
 
 #include <windows.h>
+#include <objbase.h>
 
 #include <chrono>
 #include <string>
 
+#include "agent/runner.h"
+#include "agent/types.h"
+#include "app/secrets.h"
 #include "audio/recorder.h"
 #include "audio/resample.h"
 #include "hw/backend_select.h"
 #include "hw/gpu_detect.h"
 #include "install/provision.h"
 #include "speech/speech_engine.h"
+#include "tools/registry.h"
 #include "util.h"
 #include "version.h"
 
@@ -97,6 +102,52 @@ int cmd_selftest(const Config& cfg) {
     return text.empty() ? 4 : 0;
 }
 
+int cmd_tool(int argc, wchar_t** argv) {
+    if (argc < 3) { out("usage: --tool <name> [json-args]"); return 1; }
+    tools::Registry reg;
+    tools::register_builtin_tools(reg);
+    std::string name = narrow(argv[2]);
+    if (name == "list") {
+        for (auto& s : reg.specs()) out(s.name + " - " + s.description);
+        return 0;
+    }
+    const tools::Tool* t = reg.find(name);
+    if (!t) { out("unknown tool: " + name); return 2; }
+    nlohmann::json args = nlohmann::json::object();
+    if (argc >= 4) {
+        args = nlohmann::json::parse(narrow(argv[3]), nullptr, false);
+        if (!args.is_object()) { out("arguments must be a JSON object"); return 1; }
+    }
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    out(t->run(args));
+    return 0;
+}
+
+int cmd_ask(const Config& cfg, int argc, wchar_t** argv) {
+    std::string text;
+    bool yes = false;
+    for (int i = 2; i < argc; ++i) {
+        std::wstring a = argv[i];
+        if (a == L"--yes") yes = true;
+        else if (a == L"--backend") { ++i; }
+        else text += (text.empty() ? "" : " ") + narrow(a);
+    }
+    if (text.empty()) { out("usage: --ask <text> [--yes]"); return 1; }
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    tools::Registry reg;
+    tools::register_builtin_tools(reg);
+    auto provider = agent::make_provider(cfg.provider, cfg.base_url, cfg.model, secrets::get_key(cfg.provider));
+    agent::Agent ag(cfg.max_tool_steps, reg);
+    agent::RunHooks hooks;
+    hooks.on_tool = [](const std::string&, const std::string& s) { out("  tool: " + s); };
+    hooks.confirm = [&](const std::string& what) { out("  confirm needed: " + what + (yes ? " -> allowed (--yes)" : " -> denied")); return yes; };
+    auto t0 = std::chrono::steady_clock::now();
+    auto r = ag.run(*provider, text, {}, hooks);
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    out(r.ok ? "answer (" + std::to_string(ms) + " ms): " + r.answer : "ERROR: " + r.error);
+    return r.ok ? 0 : 5;
+}
+
 }  // namespace
 
 int run_cli(int argc, wchar_t** argv) {
@@ -106,6 +157,8 @@ int run_cli(int argc, wchar_t** argv) {
     if (a == L"--detect") return cmd_detect(cli_config(argc, argv));
     if (a == L"--provision") return cmd_provision(cli_config(argc, argv));
     if (a == L"--selftest") return cmd_selftest(cli_config(argc, argv));
+    if (a == L"--tool") return cmd_tool(argc, argv);
+    if (a == L"--ask") return cmd_ask(cli_config(argc, argv), argc, argv);
     return -1;
 }
 

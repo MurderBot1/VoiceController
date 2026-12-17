@@ -1,5 +1,12 @@
-#include "tools/registry.h"
+#include "tools/builtin.h"
 
 namespace vc::tools {
-void register_builtin_tools(Registry&) {}  // populated in Phase 4
+void register_builtin_tools(Registry& r) {
+    register_app_tools(r);
+    register_system_tools(r);
+    register_input_tools(r);
+    register_web_tools(r);
+    register_file_tools(r);
+    register_shell_tools(r);
+}
 }  // namespace vc::tools

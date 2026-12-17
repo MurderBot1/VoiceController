@@ -1,6 +1,9 @@
 #include "app/app.h"
 
 #include <objbase.h>
+
+#include <chrono>
+#include <future>
 #include <shellapi.h>
 
 #include "hw/backend_select.h"
@@ -8,6 +11,7 @@
 #include "app/secrets.h"
 #include "input/mouse_hook.h"
 #include "install/provision.h"
+#include "ui/confirm.h"
 #include "ui/settings.h"
 #include "util.h"
 #include "version.h"
@@ -344,7 +348,18 @@ void App::speak(const std::string& text) {
 }
 
 
-// Phase 4 replaces this with the real confirmation dialog.
-bool App::confirm_action(const std::string&) { return false; }
+// Worker thread: ask the user on the UI thread and block for the answer (denied on timeout).
+bool App::confirm_action(const std::string& description) {
+    auto answer = std::make_shared<std::promise<bool>>();
+    auto fut = answer->get_future();
+    ui_post([this, answer, description] {
+        std::wstring what = widen(description);
+        set_status(HudKind::Info, L"Waiting for your confirmation", L"", what);
+        answer->set_value(show_confirm_dialog(inst_, what));
+    });
+    while (fut.wait_for(std::chrono::milliseconds(200)) != std::future_status::ready)
+        if (quitting_) return false;
+    return fut.get();
+}
 
 }  // namespace vc

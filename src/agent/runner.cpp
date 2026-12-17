@@ -79,7 +79,7 @@ RunResult Agent::run(Provider& provider, const std::string& user_text, const Run
                 tm.content = "Error: unknown tool '" + call.name + "'";
             } else {
                 bool allowed = true;
-                if (tool->tier == tools::Tier::Confirm) {
+                if (tool->tier == tools::Tier::Confirm && !(tool->auto_approve && tool->auto_approve(call.args))) {
                     std::string what = tool->describe ? tool->describe(call.args) : summary;
                     allowed = hooks.confirm ? hooks.confirm(what) : false;
                 }

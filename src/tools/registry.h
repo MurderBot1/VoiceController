@@ -20,6 +20,8 @@ struct Tool {
     std::function<std::string(const json& args)> run;  // returns a short human/LLM readable result
     // Optional: human description of what this call will do, shown in the confirmation prompt.
     std::function<std::string(const json& args)> describe;
+    // Optional: for confirm-tier tools, return true to skip the prompt for this particular call (e.g. read-only commands).
+    std::function<bool(const json& args)> auto_approve;
 };
 
 class Registry {
