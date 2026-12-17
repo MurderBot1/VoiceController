@@ -81,8 +81,9 @@ set_target_properties(voicecontroller PROPERTIES AUTOMOC ON)
 target_compile_definitions(voicecontroller PRIVATE ${_vc_qt_defs})
 
 file(GLOB _vc_qt_test_sources CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/unix/test_qt_*.cpp")
-# test_qt_settings.cpp builds as its own target (vc_qt_settings_tests in qt_settings.cmake) together with A10's pages.
-list(FILTER _vc_qt_test_sources EXCLUDE REGEX "test_qt_settings\\.cpp$")
+# test_qt_settings.cpp (+ its dedicated main test_qt_settings_main.cpp) builds as its own target
+# (vc_qt_settings_tests in qt_settings.cmake) together with A10's pages.
+list(FILTER _vc_qt_test_sources EXCLUDE REGEX "test_qt_settings(_main)?\\.cpp$")
 if(_vc_qt_test_sources)
     set(_vc_qt_test_support
         src/qt/qt_frontend.cpp src/qt/qt_frontend.h
