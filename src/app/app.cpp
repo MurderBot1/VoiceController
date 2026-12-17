@@ -465,6 +465,8 @@ void App::dismiss_session(int id) {
     auto it = sessions_.find(id);
     if (it != sessions_.end()) {
         it->second->cancel = true;  // stops its agent loop / pending HTTP request
+        log("conversation %d dismissed (speaking now: %d)", id, speaking_session_.load());
+        if (speaking_session_ == id) player_.stop();  // stop its voice right away
         sessions_.erase(it);
     }
     overlay_.remove_card(id);
@@ -539,7 +541,7 @@ void App::handle_text(std::shared_ptr<Session> s, const std::string& text) {
             s->last_answer = ans;
             session_card(id, HudKind::Done, L"Done", quoted, ans);
         });
-        if (cfg_.tts_enabled && !s->cancel) speak(result.answer);
+        if (cfg_.tts_enabled && !s->cancel) speak(result.answer, s);
     } else if (result.error != "cancelled") {
         std::wstring err = widen(result.error);
         std::wstring head = result.rate_limited ? L"Rate limit reached - try again shortly" : L"Something went wrong";
@@ -567,13 +569,19 @@ void App::open_settings(bool first_run) {
     });
 }
 
-void App::speak(const std::string& text) {
-    if (!speech_.tts_ready() || quitting_ || recorder_.recording()) return;
+void App::speak(const std::string& text, const std::shared_ptr<Session>& s) {
+    if (!speech_.tts_ready() || quitting_ || recorder_.recording() || s->cancel) return;
     std::lock_guard<std::mutex> lk(tts_mu_);  // answers from different conversations are spoken one at a time
-    if (recorder_.recording() || quitting_) return;
+    if (recorder_.recording() || quitting_ || s->cancel) return;  // dismissed while waiting for its turn
     std::vector<float> audio;
     int rate = 0;
-    if (speech_.synthesize(text, cfg_.tts_speaker, (float)cfg_.tts_speed, audio, rate) && !recorder_.recording()) player_.play(audio, rate);
+    if (!speech_.synthesize(text, cfg_.tts_speaker, (float)cfg_.tts_speed, audio, rate)) return;
+    if (recorder_.recording() || s->cancel) return;
+    speaking_session_ = s->id;
+    log("TTS playback started for conversation %d (%.1f s of audio)", s->id, audio.size() / (double)rate);
+    player_.play(audio, rate, &s->cancel);  // ends early if the card is dismissed
+    speaking_session_ = 0;
+    log("TTS playback ended for conversation %d (dismissed=%d)", s->id, s->cancel.load() ? 1 : 0);
 }
 
 // Worker thread: ask the user on the UI thread and block for the answer (denied on timeout).

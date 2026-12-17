@@ -44,7 +44,7 @@ private:
     void on_ptt(bool down, int button);
     void process_clip(std::vector<float> samples);
     void handle_text(std::shared_ptr<Session> s, const std::string& text);  // worker thread
-    void speak(const std::string& text);        // worker thread, blocking
+    void speak(const std::string& text, const std::shared_ptr<Session>& session);  // worker thread, blocking
     void show_menu();
     void open_settings(bool first_run);
     void capture_foreground();
@@ -88,6 +88,7 @@ private:
     int target_session_ = 0;       // conversation the current recording replies to (0 = new)
     std::atomic<int> workers_{0};  // running conversation threads
     std::mutex tts_mu_, confirm_mu_;
+    std::atomic<int> speaking_session_{0};  // conversation whose answer is being spoken right now
     agent::RunContext fg_;
     // update state (UI thread unless noted)
     std::atomic<bool> update_busy_{false};

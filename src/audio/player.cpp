@@ -8,7 +8,7 @@
 
 namespace vc {
 
-void Player::play(const std::vector<float>& samples, int rate) {
+void Player::play(const std::vector<float>& samples, int rate, const std::atomic<bool>* cancel) {
     if (samples.empty()) return;
     std::vector<int16_t> pcm(samples.size());
     for (size_t i = 0; i < samples.size(); ++i)
@@ -40,7 +40,7 @@ void Player::play(const std::vector<float>& samples, int rate) {
     }
     waveOutPrepareHeader(h, &hdr, sizeof(hdr));
     waveOutWrite(h, &hdr, sizeof(hdr));
-    while (!(hdr.dwFlags & WHDR_DONE) && !stop_.load()) WaitForSingleObject(ev, 100);
+    while (!(hdr.dwFlags & WHDR_DONE) && !stop_.load() && !(cancel && cancel->load())) WaitForSingleObject(ev, 100);
     {
         std::lock_guard<std::mutex> lk(mu_);
         waveOutReset(h);
