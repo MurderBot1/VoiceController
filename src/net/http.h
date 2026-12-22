@@ -22,6 +22,7 @@ struct HttpResponse {
     int status = 0;
     std::string body;   // full body unless a streaming callback consumed a 2xx body
     std::string error;  // transport-level error (DNS, TLS, timeout, cancelled...)
+    std::vector<std::pair<std::string, std::string>> headers;  // response headers, names as sent
     bool ok() const { return status >= 200 && status < 300; }
 };
 

@@ -20,6 +20,7 @@
 #include "hw/gpu_detect.h"
 #include "install/provision.h"
 #include "speech/speech_engine.h"
+#include "tools/mcp.h"
 #include "tools/plugins.h"
 #include "tools/registry.h"
 #include "ui/confirm.h"
@@ -119,6 +120,11 @@ int cmd_tool(int argc, wchar_t** argv) {
     tools::Registry reg;
     tools::register_builtin_tools(reg);
     plugins::load_into(reg);
+    mcp::Manager servers(reg);
+    servers.reload();
+    servers.wait_settled(90000);
+    for (auto& s : servers.state().servers)
+        if (s.state == "error") out("mcp server " + s.name + ": " + s.message);
     std::string name = narrow(argv[2]);
     if (name == "list") {
         for (auto& s : reg.specs()) out(s.name + " - " + s.description);
@@ -150,6 +156,11 @@ int cmd_ask(const Config& cfg, int argc, wchar_t** argv) {
     tools::Registry reg;
     tools::register_builtin_tools(reg);
     plugins::load_into(reg);
+    mcp::Manager servers(reg);
+    servers.reload();
+    servers.wait_settled(90000);
+    for (auto& s : servers.state().servers)
+        if (s.state == "error") out("mcp server " + s.name + ": " + s.message);
     auto provider = agent::make_provider(cfg.provider, cfg.base_url, cfg.model, secrets::get_key(cfg.provider));
     agent::Agent ag(cfg.max_tool_steps, reg);
     agent::RunHooks hooks;

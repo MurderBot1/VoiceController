@@ -122,6 +122,9 @@ one release.
 Add JSON manifests to `<data dir>/tools/` to give the assistant new `command` or `script` tools without recompiling.
 See [docs/PLUGIN_TOOLS.md](docs/PLUGIN_TOOLS.md) for the format, safety model and OS notes, and `examples/tools/`.
 
+Existing [MCP](https://modelcontextprotocol.io) servers can be plugged in too, through `mcp.json` in the app data folder:
+see [docs/MCP.md](docs/MCP.md).
+
 ## Build from source
 
 Windows (Visual Studio 2022+/CMake; use the Visual Studio generator — the msys cmake/Ninja on PATH fails):

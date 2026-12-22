@@ -8,6 +8,8 @@ namespace vctest {
 struct Case { const char* name; std::function<void()> fn; };
 inline std::vector<Case>& cases() { static std::vector<Case> c; return c; }
 inline int& failures() { static int f = 0; return f; }
+// Set by a test file that needs this binary to act as a helper process (see test_mcp.cpp).
+inline int (*&fake_server())(const char*) { static int (*f)(const char*) = nullptr; return f; }
 struct Reg { Reg(const char* n, std::function<void()> f) { cases().push_back({n, std::move(f)}); } };
 }  // namespace vctest
 

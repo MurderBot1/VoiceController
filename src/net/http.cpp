@@ -97,13 +97,33 @@ bool open_and_send(Conn& c, const HttpRequest& req, const std::vector<std::pair<
     return true;
 }
 
+std::vector<std::pair<std::string, std::string>> response_headers(Conn& c) {
+    std::vector<std::pair<std::string, std::string>> out;
+    DWORD sz = 0;
+    WinHttpQueryHeaders(c.request.h, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, nullptr, &sz, WINHTTP_NO_HEADER_INDEX);
+    if (!sz) return out;
+    std::wstring raw(sz / sizeof(wchar_t), L'\0');
+    if (!WinHttpQueryHeaders(c.request.h, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, raw.data(), &sz,
+                             WINHTTP_NO_HEADER_INDEX))
+        return out;
+    std::string text = narrow(std::wstring(raw.c_str()));
+    for (size_t start = 0, end; (end = text.find("\r\n", start)) != std::string::npos; start = end + 2) {
+        std::string line = text.substr(start, end - start);
+        size_t colon = line.find(':');
+        if (colon != std::string::npos) out.emplace_back(line.substr(0, colon), trim(line.substr(colon + 1)));
+    }
+    return out;
+}
+
 // Reads the body, delivering chunks to `sink`. Returns false on transport error/cancel (sets error).
 bool read_body(Conn& c, const std::atomic<bool>* cancel, const std::function<bool(const char*, size_t)>& sink) {
     std::vector<char> buf(64 * 1024);
     for (;;) {
         if (cancel && cancel->load()) { c.error = "cancelled"; return false; }
-        DWORD got = 0;
-        if (!WinHttpReadData(c.request.h, buf.data(), (DWORD)buf.size(), &got)) {
+        // Read only what has arrived: a full-buffer read would sit on a live stream (SSE) until it ends.
+        DWORD avail = 0, got = 0;
+        if (!WinHttpQueryDataAvailable(c.request.h, &avail) ||
+            (avail && !WinHttpReadData(c.request.h, buf.data(), (std::min)(avail, (DWORD)buf.size()), &got))) {
             c.error = win_error(GetLastError());
             return false;
         }
@@ -121,6 +141,7 @@ HttpResponse http_request(const HttpRequest& req, const DataCallback& on_data) {
     Conn c;
     if (!open_and_send(c, req, {})) { r.error = c.error; return r; }
     r.status = c.status;
+    r.headers = response_headers(c);
     bool stream = on_data && c.status >= 200 && c.status < 300;
     bool ok = read_body(c, req.cancel, [&](const char* d, size_t n) {
         if (stream) return on_data(d, n);

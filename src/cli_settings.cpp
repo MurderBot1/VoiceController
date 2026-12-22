@@ -12,6 +12,7 @@
 #include "app/config.h"
 #include "hw/gpu_detect.h"
 #include "ui/settings.h"
+#include "tools/mcp.h"
 #include "tools/plugins.h"
 #include "ui/theme.h"
 #include "util.h"
@@ -55,6 +56,12 @@ int run_show_settings(int argc, wchar_t** argv) {
         history::add({now - 40, "Turn the volume down to thirty percent", "Volume set to 30 percent.", "", {{"set_volume(level=30)", "Volume is 30%"}}, 2400, "ollama", "qwen3.5:9b"});
         history::add({now - 3600, "Open notepad and type hello world", "Opened Notepad and typed it.", "", {{"open_app(name='notepad')", "Opened notepad"}, {"type_text(text='hello world')", "Typed 11 characters"}}, 6100, "ollama", "qwen3.5:9b"});
         history::add({now - 90000, "Search google for weather in Seattle", "", "Can't reach Ollama at http://localhost:11434", {}, 800, "ollama", "qwen3.5:9b"});
+    }
+    tools::Registry mcp_registry;  // Tools view: connect the servers in mcp.json, as the app would
+    mcp::Manager servers(mcp_registry);
+    if (tools_view) {
+        servers.reload();
+        servers.wait_settled(15000);
     }
     HINSTANCE inst = GetModuleHandleW(nullptr);
     WNDCLASSW wc{};

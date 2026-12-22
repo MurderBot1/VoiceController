@@ -26,7 +26,7 @@ struct Tool {
     std::function<bool(const json& args)> auto_approve;
     // Optional: when set and returning false the tool is hidden from the model (e.g. its skill is switched off).
     std::function<bool()> available;
-    // "builtin" (compiled in) or "plugin" (loaded from a JSON manifest; replaced on reload).
+    // "builtin" (compiled in), "plugin" (JSON manifest) or "mcp" (MCP server); the last two are replaced on reload.
     std::string source = "builtin";
     // Optional: used instead of `run` when the model may receive pictures (see Agent::run); `run` is the text-only result.
     std::function<std::string(const json& args, std::vector<agent::Image>& images)> run_with_images;
@@ -35,7 +35,7 @@ struct Tool {
 
 // Read-only description of a registered tool (for the Settings > Skills > Tools view).
 struct ToolInfo {
-    std::string name, description, source;  // source: "builtin" | "plugin"
+    std::string name, description, source;  // source: "builtin" | "plugin" | "mcp"
     json parameters;
     Tier tier = Tier::Safe;
     bool available = true;  // false while the tool's skill is switched off

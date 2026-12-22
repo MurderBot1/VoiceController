@@ -22,6 +22,7 @@
 #include "core/services.h"
 #include "core/stop_command.h"
 #include "platform/process.h"
+#include "tools/mcp.h"
 #include "tools/plugins.h"
 #include "tools/registry.h"
 #ifdef _WIN32
@@ -129,6 +130,7 @@ struct Assistant::Impl {
 
         start_hotkeys();
         start_routine_triggers();
+        mcp.reload();  // MCP servers from mcp.json connect in the background
 
         bool components = provision && provision->pack_installed(Backend::Cpu) && provision->stt_installed() &&
                           provision->tts_installed();
@@ -165,6 +167,7 @@ struct Assistant::Impl {
 #ifdef _WIN32
         tools::timers::set_notifier(nullptr);
 #endif
+        mcp.stop();
         if (hotkeys) hotkeys->stop();
         scheduler.reset();
         if (audio_sink) audio_sink->stop();
@@ -744,6 +747,7 @@ struct Assistant::Impl {
 
     tools::Registry registry;
     std::unique_ptr<routines::Scheduler> scheduler;  // after registry: destroyed first
+    mcp::Manager mcp{registry};  // after registry: stopped before it goes away
     HardwareInfo hardware;
 
     std::thread init_thread;
@@ -793,6 +797,7 @@ bool Assistant::speech_ready() const { return impl_->speech_ready.load(); }
 std::string Assistant::backend_text() const { return impl_->get_backend_text(); }
 
 tools::Registry& Assistant::registry() { return impl_->registry; }
+void Assistant::reload_mcp() { impl_->mcp.reload(); }
 
 platform::HotkeyListener& Assistant::hotkeys() { return *impl_->hotkeys; }
 
