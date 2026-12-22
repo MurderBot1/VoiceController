@@ -100,6 +100,8 @@ TEST(unix_tool_schemas_and_tiers_match_windows) {
     CHECK(params("close_app")["type"] == "object" && params("close_app")["required"][0] == "name" &&
           params("close_app")["properties"].contains("name"));
     CHECK(params("close_app")["properties"].size() == 1);
+    CHECK(tier("type_text") == Tier::Confirm);
+    CHECK(tier("press_hotkey") == Tier::Confirm);
     CHECK(tier("lock_screen") == Tier::Confirm);
     CHECK(tier("run_shell") == Tier::Confirm);
     CHECK(tier("read_file") == Tier::Moderate);

@@ -24,6 +24,7 @@
 
 #include "posix/tools_unix_common.h"
 #include "tools/builtin.h"
+#include "tools/input_guard.h"
 #include "util.h"
 
 namespace vc::tools {
@@ -698,8 +699,35 @@ void register_unix_system_tools(Registry& r) {
            [](const json&) { return std::string("Lock this session"); }});
 }
 
+// What is in front, for the input guard. Only the window and its program are known here: the focused control is not,
+// so Enter and Delete ask first. (Plain Wayland other than KDE reports nothing at all.)
+namespace {
+
+app::InputContext look_at_front() {
+    app::InputContext c;
+    std::string id = active_window_id();
+    if (id.empty()) return c;
+    c.window = std::strtoull(id.c_str(), nullptr, 0);
+    auto p = run({"xprop", "-id", id, "_NET_WM_PID"}, {}, 4000);
+    size_t eq = p.output.find('=');
+    if (p.ok() && eq != std::string::npos) {
+        long pid = std::strtol(p.output.c_str() + eq + 1, nullptr, 10);
+        std::ifstream comm("/proc/" + std::to_string(pid) + "/comm");
+        if (pid > 0) std::getline(comm, c.process);
+    }
+    return c;
+}
+
+void restore_front(const app::InputContext& c) {
+    if (!c.window || !command_on_path("xdotool")) return;
+    run({"xdotool", "windowactivate", "--sync", std::to_string(c.window)}, {}, 4000);
+}
+
+}  // namespace
+
 void register_unix_input_tools(Registry& r) {
-    r.add({"type_text", "Type text into the active window as if typed on the keyboard. Newlines press Enter.",
+    const InputProbe probe{look_at_front, restore_front};
+    r.add(guard_input({"type_text", "Type text into the active window as if typed on the keyboard. Newlines press Enter.",
            schema_object({{"text", prop_string("The text to type")}}, {"text"}), Tier::Safe,
            [](const json& a) -> std::string {
                std::string text = a.value("text", "");
@@ -729,9 +757,9 @@ void register_unix_input_tools(Registry& r) {
                if (!err.empty()) return err;
                return "Typed " + std::to_string(w.size()) + " characters";
            },
-           nullptr});
+           nullptr}, "text", true, probe));
 
-    r.add({"press_hotkey", "Press a keyboard shortcut or key, e.g. 'ctrl+s', 'alt+tab', 'win+d', 'ctrl+shift+t', 'enter', 'f5'.",
+    r.add(guard_input({"press_hotkey", "Press a keyboard shortcut or key, e.g. 'ctrl+s', 'alt+tab', 'win+d', 'ctrl+shift+t', 'enter', 'f5'.",
            schema_object({{"keys", prop_string("Keys joined with '+', e.g. ctrl+c")}}, {"keys"}), Tier::Safe,
            [](const json& a) -> std::string {
                std::string spec = to_lower(a.value("keys", ""));
@@ -777,7 +805,7 @@ void register_unix_input_tools(Registry& r) {
                if (!r.ok()) return "Error: xdotool could not send the key combination";
                return "Pressed " + spec;
            },
-           nullptr});
+           nullptr}, "keys", false, probe));
 
     r.add({"scroll", "Scroll the mouse wheel in the active window.",
            schema_object({{"direction", prop_enum("Scroll direction", {"up", "down", "left", "right"})},

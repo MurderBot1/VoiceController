@@ -1,6 +1,7 @@
 // macOS built-in tools (A11 tools-unix): apps/windows (osascript + System Events), volume/mute/media keys,
 // CGEventPost input, lock screen. Pure builders/parsers are in namespace vc::tools::uniximpl so tests can link them.
 #include <ApplicationServices/ApplicationServices.h>
+#include <libproc.h>
 
 #include <algorithm>
 #include <cctype>
@@ -9,9 +10,11 @@
 #include <map>
 #include <unistd.h>
 
+#include "mac/typist_mac.h"
 #include "platform/process.h"
 #include "posix/tools_unix_common.h"
 #include "tools/builtin.h"
+#include "tools/input_guard.h"
 #include "util.h"
 
 namespace vc::tools {
@@ -483,8 +486,107 @@ void register_unix_system_tools(Registry& r) {
            [](const json&) { return std::string("Lock this Mac"); }});
 }
 
+// ---- what is in front (for the input guard), through the Accessibility API --------------------------------------
+namespace {
+
+// Owned; null when the attribute is missing.
+CFTypeRef ax_get(CFTypeRef element, CFStringRef attribute) {
+    CFTypeRef v = nullptr;
+    if (!element || AXUIElementCopyAttributeValue((AXUIElementRef)element, attribute, &v) != kAXErrorSuccess) return nullptr;
+    return v;
+}
+
+std::string ax_string(CFTypeRef element, CFStringRef attribute) {
+    CFTypeRef v = ax_get(element, attribute);
+    std::string out;
+    if (v && CFGetTypeID(v) == CFStringGetTypeID()) {
+        char buf[1024];
+        if (CFStringGetCString((CFStringRef)v, buf, sizeof(buf), kCFStringEncodingUTF8)) out = buf;
+    }
+    if (v) CFRelease(v);
+    return out;
+}
+
+// The fixed text of a dialog or sheet (what its default button answers).
+void ax_static_text(CFTypeRef element, int depth, std::string& out) {
+    if (depth > 4 || out.size() > 1000) return;
+    if (ax_string(element, kAXRoleAttribute) == "AXStaticText") out += ax_string(element, kAXValueAttribute) + "\n";
+    CFTypeRef kids = ax_get(element, kAXChildrenAttribute);
+    if (kids && CFGetTypeID(kids) == CFArrayGetTypeID()) {
+        CFArrayRef a = (CFArrayRef)kids;
+        for (CFIndex i = 0; i < CFArrayGetCount(a) && i < 50; ++i) ax_static_text(CFArrayGetValueAtIndex(a, i), depth + 1, out);
+    }
+    if (kids) CFRelease(kids);
+}
+
+std::string mac_role(const std::string& ax, const std::string& process) {
+    if (ax == "AXTextField") return "textbox";
+    if (ax == "AXTextArea") {  // chat apps send on Enter; only known editors count as documents
+        std::string p = to_lower(process);
+        for (const char* editor : {"textedit", "pages", "notes", "microsoft word", "code", "electron", "xcode"})
+            if (p == editor) return "document";
+        return "textbox";
+    }
+    if (ax == "AXWebArea") return "document";
+    if (ax == "AXComboBox") return "dropdown";
+    if (ax == "AXButton") return "button";
+    if (ax == "AXLink") return "link";
+    if (ax == "AXCheckBox") return "checkbox";
+    if (ax == "AXRadioButton") return "radio";
+    if (ax == "AXMenuItem") return "menuitem";
+    if (ax == "AXRow" || ax == "AXOutline" || ax == "AXTable" || ax == "AXList") return "row";
+    return "element";
+}
+
+app::InputContext look_at_front() {
+    app::InputContext c;
+    c.password = vc::dictation::mac_focus_is_password();
+    AXUIElementRef system = AXUIElementCreateSystemWide();
+    CFTypeRef appl = ax_get(system, kAXFocusedApplicationAttribute);
+    if (appl) {
+        pid_t pid = 0;
+        if (AXUIElementGetPid((AXUIElementRef)appl, &pid) == kAXErrorSuccess) {
+            char name[256] = {};
+            proc_name(pid, name, sizeof(name));
+            c.process = name;
+            c.window = (unsigned long long)pid;
+            c.own_window = pid == getpid();
+        }
+        CFTypeRef win = ax_get(appl, kAXFocusedWindowAttribute);
+        if (win) {
+            c.title = ax_string(win, kAXTitleAttribute);
+            std::string sub = ax_string(win, kAXSubroleAttribute);
+            if (sub == "AXDialog" || sub == "AXSystemDialog" || ax_string(win, kAXRoleAttribute) == "AXSheet")
+                ax_static_text(win, 0, c.dialog_text);
+            CFRelease(win);
+        }
+        CFRelease(appl);
+    }
+    CFTypeRef el = ax_get(system, kAXFocusedUIElementAttribute);
+    if (el) {
+        c.role = mac_role(ax_string(el, kAXRoleAttribute), c.process);
+        c.name = ax_string(el, kAXTitleAttribute);
+        if (c.name.empty()) c.name = ax_string(el, kAXDescriptionAttribute);
+        if (c.name.empty()) c.name = ax_string(el, CFSTR("AXPlaceholderValue"));
+        CFRelease(el);
+    }
+    CFRelease(system);
+    return c;
+}
+
+void restore_front(const app::InputContext& c) {
+    if (!c.window) return;
+    AXUIElementRef appl = AXUIElementCreateApplication((pid_t)c.window);
+    AXUIElementSetAttributeValue(appl, kAXFrontmostAttribute, kCFBooleanTrue);
+    CFRelease(appl);
+    usleep(200000);
+}
+
+}  // namespace
+
 void register_unix_input_tools(Registry& r) {
-    r.add({"type_text", "Type text into the active window as if typed on the keyboard. Newlines press Enter.",
+    const InputProbe probe{look_at_front, restore_front};
+    r.add(guard_input({"type_text", "Type text into the active window as if typed on the keyboard. Newlines press Enter.",
            schema_object({{"text", prop_string("The text to type")}}, {"text"}), Tier::Safe,
            [](const json& a) -> std::string {
                std::string text = a.value("text", "");
@@ -526,9 +628,9 @@ void register_unix_input_tools(Registry& r) {
                if (src) CFRelease(src);
                return "Typed " + std::to_string(w.size()) + " characters";
            },
-           nullptr});
+           nullptr}, "text", true, probe));
 
-    r.add({"press_hotkey", "Press a keyboard shortcut or key, e.g. 'ctrl+s', 'alt+tab', 'win+d', 'ctrl+shift+t', 'enter', 'f5'.",
+    r.add(guard_input({"press_hotkey", "Press a keyboard shortcut or key, e.g. 'ctrl+s', 'alt+tab', 'win+d', 'ctrl+shift+t', 'enter', 'f5'.",
            schema_object({{"keys", prop_string("Keys joined with '+', e.g. ctrl+c")}}, {"keys"}), Tier::Safe,
            [](const json& a) -> std::string {
                std::string spec = to_lower(a.value("keys", ""));
@@ -558,7 +660,7 @@ void register_unix_input_tools(Registry& r) {
                if (src) CFRelease(src);
                return "Pressed " + spec;
            },
-           nullptr});
+           nullptr}, "keys", false, probe));
 
     r.add({"scroll", "Scroll the mouse wheel in the active window.",
            schema_object({{"direction", prop_enum("Scroll direction", {"up", "down", "left", "right"})},

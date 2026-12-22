@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "input/win_hotkey.h"
 #include "util.h"
 
 #pragma comment(lib, "dwmapi.lib")
@@ -70,6 +71,7 @@ void force_foreground(HWND h) {
     // A synthetic Alt press lets SetForegroundWindow succeed from a background process.
     INPUT in[2] = {};
     in[0].type = INPUT_KEYBOARD; in[0].ki.wVk = VK_MENU;
+    in[0].ki.dwExtraInfo = win_hotkey::kReplayMarker;
     in[1] = in[0]; in[1].ki.dwFlags = KEYEVENTF_KEYUP;
     SendInput(1, &in[0], sizeof(INPUT));
     SetForegroundWindow(h);

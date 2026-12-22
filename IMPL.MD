@@ -418,6 +418,8 @@ The settings window now has a left sidebar with **Settings**, **Skills** and **C
 
 ---
 
+**Keyboard input guard:** `type_text` / `press_hotkey` follow the `app_click` / `app_type` rules (`judge_text` / `judge_hotkey` in `src/tools/app_logic.h`, wrapper `src/tools/input_guard.h`): they are confirm tier with auto-approval, ask for terminals, submitting Enter, Delete outside text and risky buttons/dialogs, and refuse password fields. Linux only knows the front program (not the focused control), so Enter and Delete always ask there. All synthetic input on Windows carries `win_hotkey::kReplayMarker`, so the hotkey hooks ignore it.
+
 ## 14. Cross-platform release (macOS / Linux + Windows rebinding) — as built
 
 The cross-platform work (agents A01–A15) is merged on top of the Windows feature set. Summary of what was added:
