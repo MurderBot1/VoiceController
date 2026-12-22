@@ -6,7 +6,7 @@
 
 namespace vc::core {
 
-enum class CardKind { Listening, Transcribing, Thinking, Running, Done, Error, Info };
+enum class CardKind { Listening, Transcribing, Thinking, Running, Done, Error, Info, Dictating };
 
 // One conversation card in the HUD stack.
 struct Card {
@@ -26,6 +26,8 @@ public:
     virtual void show_card(const Card& card) = 0;        // create or update; a card persists until remove_card (1 h idle expiry is the front end's job: call Assistant::dismiss)
     virtual void remove_card(int id) = 0;
     virtual void show_listening(const std::string& reply_hint) = 0;  // live "Listening..." card with a mic meter; empty hint = new message
+    // Live card while the dictation binding is held (hide_listening() removes it). Default: the listening card.
+    virtual void show_dictating() { show_listening("Dictation - your words are typed, not run"); }
     virtual void hide_listening() = 0;
     virtual void toast(CardKind kind, const std::string& title, const std::string& detail, double seconds) = 0;  // transient notice
     virtual int selected_card() const = 0;               // card the user clicked to reply to (0 = none)

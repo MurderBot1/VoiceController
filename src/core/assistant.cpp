@@ -54,6 +54,18 @@ bool same_binding(const platform::Binding& a, const platform::Binding& b) {
     return a.kind == b.kind && a.mouse_button == b.mouse_button && a.key == b.key && a.modifiers == b.modifiers;
 }
 
+// Dictation bindings that do not collide with a command binding (the command binding wins).
+std::vector<platform::Binding> dictation_from_config(const Config& c, const std::vector<platform::Binding>& commands) {
+    std::vector<platform::Binding> out;
+    for (auto& b : platform::Binding::parse_list(c.dictation_bindings)) {
+        b.suppress = c.suppress_default_action;
+        bool taken = false;
+        for (const auto& cmd : commands) taken = taken || same_binding(b, cmd);
+        if (!taken) out.push_back(b);
+    }
+    return out;
+}
+
 }  // namespace
 
 struct Assistant::Impl {
@@ -75,6 +87,7 @@ struct Assistant::Impl {
         if (svc.make_provisioner) provision = svc.make_provisioner();
         if (svc.make_hotkeys) hotkeys = svc.make_hotkeys();
         tools::register_builtin_tools(registry);
+        if (svc.make_typist) typist = svc.make_typist(registry);
         {   // plugin tools: JSON manifests in the tools folder (see docs/PLUGIN_TOOLS.md)
             auto rep = plugins::load_into(registry);
             for (auto& n : rep.loaded) log("plugin tool loaded: %s", n.c_str());
@@ -154,7 +167,10 @@ struct Assistant::Impl {
     }
 
     void push_hotkey_bindings() {
-        if (hotkeys) hotkeys->set_bindings(bindings_from_config(cfg));
+        auto all = bindings_from_config(cfg);
+        dictation_bindings = dictation_from_config(cfg, all);
+        all.insert(all.end(), dictation_bindings.begin(), dictation_bindings.end());
+        if (hotkeys) hotkeys->set_bindings(all);
     }
 
     void start_hotkeys() {
@@ -183,10 +199,12 @@ struct Assistant::Impl {
                 ui.toast(CardKind::Info, "Still loading speech models...", "Try again in a moment.", 2.5);
                 return;
             }
+            bool dictate = false;
+            for (const auto& b : dictation_bindings) dictate = dictate || same_binding(which, b);
             // A selected, idle conversation makes this recording a reply to it; otherwise it starts a new conversation.
             target_session = 0;
             std::string reply_hint;
-            int sel = ui.selected_card();
+            int sel = dictate ? 0 : ui.selected_card();
             if (sel > 0) {
                 auto it = sessions.find(sel);
                 if (it != sessions.end()) {
@@ -204,11 +222,13 @@ struct Assistant::Impl {
                 ui.toast(CardKind::Error, "Microphone error", err, 6);
                 return;
             }
-            capture_foreground();
+            if (!dictate) capture_foreground();
+            press_dictation = dictate;
             press_time = std::chrono::steady_clock::now();
             press_binding = which;
             ui.set_recording(true);
-            ui.show_listening(reply_hint);
+            if (dictate) ui.show_dictating();
+            else ui.show_listening(reply_hint);
             return;
         }
         if (!audio_source || !audio_source->recording() || !same_binding(which, press_binding)) return;
@@ -222,7 +242,44 @@ struct Assistant::Impl {
             if (cfg.suppress_default_action && hotkeys) hotkeys->replay(which);
             return;
         }
-        process_clip(std::move(samples));
+        if (press_dictation) dictate_clip(std::move(samples));
+        else process_clip(std::move(samples));
+    }
+
+    // Dictation: transcribe locally and type into the focused window. No agent, no history, and the text is not logged.
+    void dictate_clip(std::vector<float> samples) {
+        if (cfg.debug_save_audio && svc.save_audio) svc.save_audio(samples, AudioSource::kSampleRate);
+        if (!typist || samples.size() < (size_t)(AudioSource::kSampleRate / 5)) return;
+        const std::uint64_t focus = typist->focus_id();  // where the user was when they let go
+        ui.toast(CardKind::Transcribing, "Transcribing dictation...", "", 0);
+        ++workers;
+        std::thread([this, focus, samples = std::move(samples)] {
+            init_worker_thread();
+            {
+                std::lock_guard<std::mutex> lk(dictation_mu);  // never interleave two dictations
+                std::string text = speech ? speech->transcribe(samples) : std::string();
+                if (!quitting) {
+                    auto d = dictation::deliver(*typist, text, focus);
+                    log("dictation: result %d, %zu characters", (int)d.result, d.text.size());
+                    ui.post([this, d] { show_dictation_result(d); });
+                }
+            }
+            --workers;
+        }).detach();
+    }
+
+    void show_dictation_result(const dictation::Delivery& d) {
+        switch (d.result) {
+        case dictation::Result::Typed: ui.toast(CardKind::Done, "Typed", d.text, 2); break;
+        case dictation::Result::Nothing: ui.toast(CardKind::Info, "Didn't catch that", "No speech detected.", 2.5); break;
+        case dictation::Result::Password:
+            ui.toast(CardKind::Error, "Password field", "Dictation never types into password fields.", 4);
+            break;
+        case dictation::Result::FocusChanged:
+            ui.toast(CardKind::Error, "Nothing typed", "The focused window changed while transcribing.", 4);
+            break;
+        case dictation::Result::Failed: ui.toast(CardKind::Error, "Could not type", d.error, 5); break;
+        }
     }
 
     void process_clip(std::vector<float> samples) {
@@ -625,6 +682,10 @@ struct Assistant::Impl {
     std::unique_ptr<AudioSink> audio_sink;
     std::unique_ptr<Provisioner> provision;
     std::unique_ptr<platform::HotkeyListener> hotkeys;
+    std::unique_ptr<dictation::Typist> typist;
+    std::vector<platform::Binding> dictation_bindings;  // UI thread
+    bool press_dictation = false;                       // the current recording is a dictation
+    std::mutex dictation_mu;
     bool hotkeys_started = false;
     bool shut_down = false;
 

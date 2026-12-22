@@ -175,7 +175,7 @@ SettingsWindow::SettingsWindow(SettingsContext ctx, bool first_run, QWidget* par
 }
 
 SettingsWindow::~SettingsWindow() {
-    if (general_) general_->binding_capture()->cancel_capture();
+    if (general_) general_->binding_capture()->cancel_capture(), general_->dictation_capture()->cancel_capture();
     if (g_instance == this) g_instance = nullptr;
 }
 
@@ -259,7 +259,7 @@ void SettingsWindow::set_page(int page) {
 }
 
 void SettingsWindow::accept() {
-    if (general_) general_->binding_capture()->cancel_capture();
+    if (general_) general_->binding_capture()->cancel_capture(), general_->dictation_capture()->cancel_capture();
     if (!ctx_.config) {
         QDialog::reject();
         return;
@@ -278,7 +278,7 @@ void SettingsWindow::accept() {
 }
 
 void SettingsWindow::reject() {
-    if (general_) general_->binding_capture()->cancel_capture();
+    if (general_) general_->binding_capture()->cancel_capture(), general_->dictation_capture()->cancel_capture();
     if (theme_choice_ != orig_mode_) {
         theme_choice_ = orig_mode_;
         qt::set_mode(theme_choice_);

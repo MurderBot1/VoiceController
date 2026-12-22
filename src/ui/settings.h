@@ -12,8 +12,10 @@
 namespace vc {
 
 // Warning lines shown under the push-to-talk binding control, in order: plain left/right click, an unmodified
-// letter/digit/space key while "Block default action" is on, duplicate bindings, and Escape as a binding.
-std::vector<std::string> binding_warning_lines(const std::vector<platform::Binding>& bindings, bool suppress_default);
+// letter/digit/space key while "Block default action" is on, duplicate bindings, Escape as a binding, and a dictation
+// binding that clashes with push-to-talk.
+std::vector<std::string> binding_warning_lines(const std::vector<platform::Binding>& bindings, bool suppress_default,
+                                               const std::vector<platform::Binding>& dictation = {});
 
 // Settings / first-run setup window (custom-drawn, light/dark themed). Pages:
 //  - General: AI backend + API key + Test Connection, local model downloader, binding control, speech engine, updates

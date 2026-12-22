@@ -37,11 +37,12 @@ D2D1_COLOR_F accent_for(HudKind k) {
     case HudKind::Running: return ui::col(0x9F80FF);
     case HudKind::Done: return ui::col(0x4FD187);
     case HudKind::Error: return ui::col(0xFF6161);
+    case HudKind::Dictating: return ui::col(0x22C7C7);
     default: return ui::col(0xB3BDCC);
     }
 }
 bool is_animated(HudKind k) {
-    return k == HudKind::Listening || k == HudKind::Transcribing || k == HudKind::Thinking || k == HudKind::Running;
+    return k == HudKind::Listening || k == HudKind::Dictating || k == HudKind::Transcribing || k == HudKind::Thinking || k == HudKind::Running;
 }
 }  // namespace
 
@@ -157,7 +158,7 @@ void Overlay::remove_card(int id) {
 }
 
 void Overlay::show(HudKind kind, const std::wstring& status, const std::wstring& transcript, const std::wstring& detail, double autohide) {
-    if (kind == HudKind::Listening) {
+    if (kind == HudKind::Listening || kind == HudKind::Dictating) {
         if (!has_card(kListenId)) std::fill(std::begin(bars_), std::end(bars_), 0.f);
         show_card(kListenId, kind, status, transcript, detail, 0);
         return;
@@ -350,7 +351,7 @@ void Overlay::render() {
         p.trH = height(p.tr.Get());
         p.deH = height(p.de.Get());
         p.hintH = height(p.hint.Get());
-        p.meterH = c->kind == HudKind::Listening ? 26.f * s : 0.f;
+        p.meterH = c->kind == HudKind::Listening || c->kind == HudKind::Dictating ? 26.f * s : 0.f;
         p.H = pad + p.stH + (p.trH ? gap + p.trH : 0) + (p.deH ? gap + p.deH : 0) + (p.meterH ? gap + p.meterH : 0) + (p.hintH ? gap + p.hintH : 0) + pad;
         total += p.H + card_gap;
         prep.push_back(std::move(p));
@@ -422,7 +423,7 @@ void Overlay::render() {
 
         // dismiss button (not on the live listening card)
         RECT close{0, 0, 0, 0};
-        if (c->kind != HudKind::Listening) {
+        if (c->kind != HudKind::Listening && c->kind != HudKind::Dictating) {
             float cs = 24.f * s, cx = W - 10 * s - cs / 2, cy = y + 10 * s + cs / 2;
             close = RECT{(LONG)(cx - cs / 2), (LONG)(cy - cs / 2), (LONG)(cx + cs / 2), (LONG)(cy + cs / 2)};
             bool ch = hover_close_ == c->id;

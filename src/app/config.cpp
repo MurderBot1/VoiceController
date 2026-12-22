@@ -88,6 +88,7 @@ Config Config::load() {
         } else if (p.contains("button")) {
             c.ptt_bindings = Config::migrate_ptt_button(c.ptt_button);
         }
+        get(p, "dictation_bindings", c.dictation_bindings);
         get(p, "suppress_default_action", c.suppress_default_action);
         get(p, "min_hold_ms", c.min_hold_ms);
     }
@@ -142,6 +143,7 @@ bool Config::save() const {
     json j;
     j["setup_completed"] = setup_completed;
     j["push_to_talk"] = {{"button", legacy_button_for(ptt_bindings)}, {"bindings", ptt_bindings},
+                         {"dictation_bindings", dictation_bindings},
                          {"suppress_default_action", suppress_default_action}, {"min_hold_ms", min_hold_ms}};
     j["overlay"] = {{"corner", corner}, {"monitor", hud_monitor}, {"auto_hide_seconds", auto_hide_seconds}, {"opacity", opacity}};
     j["hardware"] = {{"backend_override", backend_override}, {"last_backend", last_backend},

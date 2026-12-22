@@ -27,6 +27,7 @@ HudKind hud_kind(core::CardKind k) {
     case core::CardKind::Running: return HudKind::Running;
     case core::CardKind::Done: return HudKind::Done;
     case core::CardKind::Error: return HudKind::Error;
+    case core::CardKind::Dictating: return HudKind::Dictating;
     default: return HudKind::Info;
     }
 }
@@ -191,6 +192,8 @@ void App::show_card(const core::Card& card) {
 }
 void App::show_listening(const std::string& reply_hint) { overlay_.show(HudKind::Listening, L"Listening...", L"", widen(reply_hint)); }
 void App::remove_card(int id) { overlay_.remove_card(id); } void App::hide_listening() { overlay_.remove_card(Overlay::kListenId); }
+void App::show_dictating() { overlay_.show(HudKind::Dictating, L"Dictating...", L"", L"Release to type at the cursor"); }
+
 void App::toast(core::CardKind kind, const std::string& title, const std::string& detail, double seconds) {
     overlay_.show(hud_kind(kind), widen(title), L"", widen(detail), seconds);
 }

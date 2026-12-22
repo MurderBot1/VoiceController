@@ -38,6 +38,7 @@ public:
     void apply_theme();
 
     BindingCapture* binding_capture() const { return binding_; }
+    BindingCapture* dictation_capture() const { return dictation_; }
     QComboBox* provider_combo() const { return provider_; }
     QLineEdit* base_url_edit() const { return base_url_; }
     QLineEdit* api_key_edit() const { return api_key_; }
@@ -101,6 +102,9 @@ private:
     QLabel* dl_status_ = nullptr;
 
     BindingCapture* binding_ = nullptr;
+    BindingCapture* dictation_ = nullptr;
+    QLabel* dictation_clash_ = nullptr;
+    void update_dictation_clash();
     QComboBox* corner_ = nullptr;
     QComboBox* hud_monitor_ = nullptr;
     QComboBox* backend_ = nullptr;

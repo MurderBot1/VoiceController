@@ -172,6 +172,10 @@ void QtFrontend::show_listening(const std::string& reply_hint) {
 
 void QtFrontend::hide_listening() { hud_->remove_card(HudOverlay::kListenId); }
 
+void QtFrontend::show_dictating() {
+    hud_->show_notice(HudOverlay::kListenId, core::CardKind::Dictating, "Dictating...", "", "Release to type at the cursor", 0);
+}
+
 void QtFrontend::toast(core::CardKind kind, const std::string& title, const std::string& detail, double seconds) {
     hud_->show_notice(HudOverlay::kToastId, kind, title, "", detail, seconds);
 }

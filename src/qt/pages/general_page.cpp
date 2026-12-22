@@ -30,6 +30,7 @@
 #include "agent/types.h"
 #include "app/secrets.h"
 #include "platform/hotkey.h"
+#include "dictation/dictation.h"
 #include "qt/binding_capture.h"
 #include "qt/pages/page_style.h"
 #include "util.h"
@@ -234,6 +235,17 @@ GeneralPage::GeneralPage(const Config& cfg, const HardwareInfo& hw, platform::Ho
         hint->setWordWrap(true);
         l->addWidget(hint);
 
+        add_field_label(QStringLiteral("Dictation binding (hold to type what you say)"), controls, l);
+        dictation_ = new BindingCapture(hotkeys_, controls, true);
+        dictation_->setObjectName(QStringLiteral("dictationCapture"));
+        l->addWidget(dictation_);
+        dictation_clash_ = new QLabel(
+            QStringLiteral("Dictation clashes with push-to-talk; choose another key or button."), controls);
+        dictation_clash_->setObjectName(QStringLiteral("warn"));
+        dictation_clash_->setWordWrap(true);
+        dictation_clash_->hide();
+        l->addWidget(dictation_clash_);
+
         auto* pair = new QHBoxLayout();
         pair->setContentsMargins(0, 0, 0, 0);
         pair->setSpacing(12);
@@ -336,6 +348,9 @@ GeneralPage::GeneralPage(const Config& cfg, const HardwareInfo& hw, platform::Ho
         if (!loading_) emit changed();
     });
     connect(binding_, &BindingCapture::bindingsChanged, this, &GeneralPage::changed);
+    connect(dictation_, &BindingCapture::bindingsChanged, this, &GeneralPage::changed);
+    connect(binding_, &BindingCapture::bindingsChanged, this, &GeneralPage::update_dictation_clash);
+    connect(dictation_, &BindingCapture::bindingsChanged, this, &GeneralPage::update_dictation_clash);
     connect(corner_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         if (!loading_) emit changed();
     });
@@ -395,6 +410,8 @@ void GeneralPage::load(const Config& cfg) {
     suppress_->setChecked(cfg.suppress_default_action);
     autostart_->setChecked(cfg.autostart);
     binding_->set_bindings(platform::Binding::parse_list(cfg.ptt_bindings));
+    dictation_->set_bindings(platform::Binding::parse_list(cfg.dictation_bindings));
+    update_dictation_clash();
     loading_ = false;
     on_provider_changed(false);
 }
@@ -410,6 +427,7 @@ void GeneralPage::apply_to(Config& cfg) {
     std::string bindings = binding_->serialized();
     if (bindings.empty()) bindings = "mouse:x1";
     cfg.ptt_bindings = bindings;
+    cfg.dictation_bindings = dictation_->serialized();
     cfg.corner = corner_->currentData().toString().toStdString();
     cfg.hud_monitor = hud_monitor_->currentData().toString().toStdString();
     std::string newbe = backend_->currentData().toString().toStdString();
@@ -419,6 +437,13 @@ void GeneralPage::apply_to(Config& cfg) {
     cfg.tts_enabled = speak_->isChecked();
     cfg.suppress_default_action = suppress_->isChecked();
     cfg.autostart = autostart_->isChecked();
+}
+
+void GeneralPage::update_dictation_clash() {
+    bool clash = false;
+    for (const auto& d : dictation_->bindings())
+        for (const auto& b : binding_->bindings()) clash = clash || dictation::bindings_clash(b, d);
+    dictation_clash_->setVisible(clash);
 }
 
 void GeneralPage::on_provider_changed(bool user) {

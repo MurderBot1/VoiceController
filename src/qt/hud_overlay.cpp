@@ -47,6 +47,7 @@ long long steady_now_ms() {
 unsigned accent_rgb(core::CardKind k) {
     switch (k) {
         case core::CardKind::Listening: return kAccentListening;
+        case core::CardKind::Dictating: return 0x22C7C7;
         case core::CardKind::Transcribing: return kAccentTranscribing;
         case core::CardKind::Thinking: return kAccentThinking;
         case core::CardKind::Running: return kAccentRunning;
@@ -57,7 +58,7 @@ unsigned accent_rgb(core::CardKind k) {
 }
 
 bool animated_kind(core::CardKind k) {
-    return k == core::CardKind::Listening || k == core::CardKind::Transcribing || k == core::CardKind::Thinking ||
+    return k == core::CardKind::Listening || k == core::CardKind::Dictating || k == core::CardKind::Transcribing || k == core::CardKind::Thinking ||
            k == core::CardKind::Running;
 }
 
@@ -153,7 +154,7 @@ void HudOverlay::remove_card(int id) {
 
 void HudOverlay::show_notice(int id, core::CardKind kind, const std::string& status, const std::string& transcript,
                              const std::string& detail, double autohide_seconds) {
-    if (kind == core::CardKind::Listening) {
+    if (kind == core::CardKind::Listening || kind == core::CardKind::Dictating) {
         if (!has_card(kListenId)) {
             for (float& b : bars_) b = 0.f;
         }
@@ -276,7 +277,7 @@ void HudOverlay::relayout() {
             p.hint = make_block(QStringLiteral("Selected - hold the record button to reply"), detail_font,
                                 color(pal.accent), 1);
         p.st_h = std::max(p.status.height(), 18.0);
-        p.meter_h = c->kind == core::CardKind::Listening ? 26.0 : 0.0;
+        p.meter_h = c->kind == core::CardKind::Listening || c->kind == core::CardKind::Dictating ? 26.0 : 0.0;
         p.y = y;
         p.h = pad + p.st_h + (p.transcript.height() > 0 ? gap + p.transcript.height() : 0) +
               (p.detail.height() > 0 ? gap + p.detail.height() : 0) + (p.meter_h > 0 ? gap + p.meter_h : 0) +
@@ -285,7 +286,7 @@ void HudOverlay::relayout() {
         hit.id = c->id;
         hit.card = QRect(0, static_cast<int>(std::lround(p.y)), kWidth,
                          static_cast<int>(std::lround(p.y + p.h)) - static_cast<int>(std::lround(p.y)));
-        if (c->kind != core::CardKind::Listening) {
+        if (c->kind != core::CardKind::Listening && c->kind != core::CardKind::Dictating) {
             const qreal cs = 24.0, cx = W - 10.0 - cs / 2.0, cy = p.y + 10.0 + cs / 2.0;
             hit.close = QRect(static_cast<int>(std::lround(cx - cs / 2.0)), static_cast<int>(std::lround(cy - cs / 2.0)),
                               static_cast<int>(cs), static_cast<int>(cs));
@@ -458,7 +459,7 @@ void HudOverlay::paintEvent(QPaintEvent* /*event*/) {
         }
 
         // dismiss button (not on the live listening card)
-        if (pr.kind != core::CardKind::Listening) {
+        if (pr.kind != core::CardKind::Listening && pr.kind != core::CardKind::Dictating) {
             const qreal cs = 24.0, cx = W - 10.0 - cs / 2.0, cy = pr.y + 10.0 + cs / 2.0;
             const bool ch = hover_close_ == pr.id;
             if (ch) {

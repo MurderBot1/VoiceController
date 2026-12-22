@@ -23,7 +23,8 @@ class BindingCapture : public QWidget {
 public:
     static constexpr int kMaxBindings = 3;
 
-    explicit BindingCapture(platform::HotkeyListener* listener, QWidget* parent = nullptr);
+    // optional: a single binding that may be left unset (dictation); no default, no permission banner.
+    explicit BindingCapture(platform::HotkeyListener* listener, QWidget* parent = nullptr, bool optional = false);
     ~BindingCapture() override;
 
     void set_bindings(const std::vector<platform::Binding>& bindings);
@@ -70,6 +71,7 @@ private:
     std::shared_ptr<Lifetime> life_;
     std::vector<platform::Binding> bindings_;
     bool capturing_ = false;
+    bool optional_ = false;
 
     QWidget* chip_host_ = nullptr;
     QHBoxLayout* chip_layout_ = nullptr;
