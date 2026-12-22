@@ -18,5 +18,6 @@ void register_builtin_tools(Registry& r) {
     register_file_manage_tools(r);
     register_device_tools(r);
     register_process_tools(r);
+    register_window_layout_tools(r);
 }
 }  // namespace vc::tools
