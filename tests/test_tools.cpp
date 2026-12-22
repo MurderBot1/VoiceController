@@ -36,7 +36,7 @@ TEST(registry_has_all_v1_tools_with_valid_schemas) {
         CHECK(t->parameters["type"] == "object" && t->parameters.contains("properties"));
         CHECK(!t->description.empty() && t->run);
     }
-    CHECK(reg().size() == 40);
+    CHECK(reg().size() == 68);
 }
 
 TEST(safety_tiers) {

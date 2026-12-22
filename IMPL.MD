@@ -404,6 +404,10 @@ The settings window now has a left sidebar with **Settings**, **Skills** and **C
 
 ### Screen reading (Windows)
 `src/tools/screen.cpp` + `screen_text.*`: `read_screen` (foreground window, or a monitor; Windows' built-in OCR; rows of `x,y: text` in physical virtual-screen pixels, optional `find`) and `look_at_screen` (same text plus a PNG/JPEG, long edge <= 1568 px, attached to the tool message). Every adapter carries `Message::images` (Anthropic: inside `tool_result`; OpenAI-compatible and Ollama: a user message after the tool results; Gemini: inside `functionResponse.parts` on Gemini 3, sibling `inlineData` parts before it). Pictures go to a cloud model only with `send_screenshots_to_cloud` (Settings > Privacy, off by default); loopback Ollama/custom servers get them regardless (Ollama cloud models count as cloud). Text-only models (Ollama `/api/show`, or a server rejecting the request) fall back to the OCR text. Screen results are not written to the log or conversation history. Capture is tested against a window the test creates.
+### File and system tools (Windows only)
+- **Files** (`src/tools/file_ops.*`, `file_manage.cpp`): `create_folder`, `move_files`, `copy_files`, `rename_file`, `zip_files`, `unzip_file` (bsdtar from System32), `open_path`, `delete_to_recycle_bin`, `organize_folder`. Nothing overwrites. Windows/Program Files are not written to; drive roots and user folders cannot be moved or deleted. Deleting aborts if the shell would delete permanently. Confirmation: delete, applying an organise, moves/copies of more than one file or a folder, opening or creating runnable files.
+- **System** (`device_tools.cpp`, `process_tools.cpp`, `timers.*`): brightness (DDC/CI, WMI for laptop panels), Wi-Fi/Bluetooth (WinRT radios), audio output switch and per-app volume, dark mode, power, process list/end, timers/reminders (in memory, lost on restart), winget search/list/install/update. Confirmation: end process, power, radio off, install/update.
+- Switching the default audio device uses the undocumented `IPolicyConfig` COM interface (no public API exists); the result is read back and reported as an error if it did not take.
 
 ---
 

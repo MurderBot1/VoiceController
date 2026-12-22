@@ -23,6 +23,9 @@
 #include "platform/process.h"
 #include "tools/plugins.h"
 #include "tools/registry.h"
+#ifdef _WIN32
+#include "tools/timers.h"
+#endif
 #include "util.h"
 #include "version.h"
 
@@ -91,6 +94,11 @@ struct Assistant::Impl {
         if (svc.make_hotkeys) hotkeys = svc.make_hotkeys();
         tools::register_builtin_tools(registry);
         if (svc.make_typist) typist = svc.make_typist(registry);
+#ifdef _WIN32
+        tools::timers::set_notifier([this](const std::string& title, const std::string& text) {
+            ui.post([this, title, text] { ui.toast(CardKind::Info, title, text, 60); });
+        });
+#endif
         {   // plugin tools: JSON manifests in the tools folder (see docs/PLUGIN_TOOLS.md)
             auto rep = plugins::load_into(registry);
             for (auto& n : rep.loaded) log("plugin tool loaded: %s", n.c_str());
@@ -153,6 +161,9 @@ struct Assistant::Impl {
         if (shut_down) return;
         shut_down = true;
         quitting = true;
+#ifdef _WIN32
+        tools::timers::set_notifier(nullptr);
+#endif
         if (hotkeys) hotkeys->stop();
         scheduler.reset();
         if (audio_sink) audio_sink->stop();
