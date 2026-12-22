@@ -1,10 +1,15 @@
 // Keyboard / mouse: type_text, press_hotkey, scroll
 #include <windows.h>
+#include <objbase.h>  // WIN32_LEAN_AND_MEAN leaves these out; uiautomation.h needs them
 #include <algorithm>
 #include <map>
 #include <sstream>
 
+#include "input/win_hotkey.h"
 #include "tools/builtin.h"
+#include "tools/cancel.h"
+#include "tools/input_guard.h"
+#include "tools/uia_common.h"
 #include "tools/win_util.h"
 #include "util.h"
 
@@ -50,41 +55,133 @@ INPUT key_input(WORD vk, bool down, bool ext) {
 
 bool is_modifier(WORD vk) { return vk == VK_CONTROL || vk == VK_SHIFT || vk == VK_MENU || vk == VK_LWIN; }
 
+// ---- what is in front (for the input guard) ---------------------------------------------------------------------
+std::wstring class_of(HWND h) {
+    wchar_t cls[64] = L"";
+    GetClassNameW(h, cls, 64);
+    std::wstring s = cls;
+    for (auto& c : s) c = static_cast<wchar_t>(towlower(c));
+    return s;
+}
+
+HWND win32_focus(HWND window) {
+    GUITHREADINFO gi{sizeof(gi)};
+    return GetGUIThreadInfo(GetWindowThreadProcessId(window, nullptr), &gi) ? gi.hwndFocus : nullptr;
+}
+
+uia::ComPtr<IUIAutomationElement> focused(IUIAutomation* ua) {
+    uia::ComPtr<IUIAutomationElement> e;
+    if (ua) ua->GetFocusedElement(&e);
+    return e;
+}
+
+bool focus_is_password(IUIAutomation* ua, HWND window) {
+    HWND h = win32_focus(window);  // classic edit controls, also when UI Automation gets no answer
+    if (h && class_of(h).find(L"edit") != std::wstring::npos && (GetWindowLongW(h, GWL_STYLE) & ES_PASSWORD)) return true;
+    auto e = focused(ua);
+    BOOL pw = FALSE;
+    return e && SUCCEEDED(e->get_CurrentIsPassword(&pw)) && pw;
+}
+
+const char* role_name(CONTROLTYPEID t) {
+    switch (t) {
+    case UIA_EditControlTypeId: return "textbox";
+    case UIA_DocumentControlTypeId: return "document";
+    case UIA_ComboBoxControlTypeId: return "dropdown";
+    case UIA_ButtonControlTypeId: case UIA_SplitButtonControlTypeId: return "button";
+    case UIA_HyperlinkControlTypeId: return "link";
+    case UIA_CheckBoxControlTypeId: return "checkbox";
+    case UIA_RadioButtonControlTypeId: return "radio";
+    case UIA_MenuItemControlTypeId: return "menuitem";
+    case UIA_TabItemControlTypeId: return "tab";
+    case UIA_ListItemControlTypeId: case UIA_ListControlTypeId: return "item";
+    case UIA_TreeItemControlTypeId: case UIA_TreeControlTypeId: return "treeitem";
+    case UIA_DataItemControlTypeId: case UIA_DataGridControlTypeId: return "row";
+    default: return "element";
+    }
+}
+
+// The fixed text of a dialog (what its "Yes" / "OK" answers).
+std::string dialog_text(IUIAutomation* ua, HWND window) {
+    uia::ComPtr<IUIAutomationElement> root;
+    uia::ComPtr<IUIAutomationElementArray> all;
+    std::string out = window_title(window) + "\n";
+    auto cond = ua ? uia::type_cond(ua, UIA_TextControlTypeId) : nullptr;
+    if (!cond || FAILED(ua->ElementFromHandle(window, &root)) || !root ||
+        FAILED(root->FindAll(TreeScope_Descendants, cond.Get(), &all)) || !all)
+        return out;
+    int n = 0;
+    all->get_Length(&n);
+    for (int i = 0; i < n && out.size() < 1000; ++i) {
+        uia::ComPtr<IUIAutomationElement> e;
+        BSTR b = nullptr;
+        if (SUCCEEDED(all->GetElement(i, &e)) && e && SUCCEEDED(e->get_CurrentName(&b))) out += uia::take_bstr(b) + "\n";
+    }
+    return out;
+}
+
+app::InputContext look_at_front() {
+    app::InputContext c;
+    HWND fg = GetForegroundWindow();
+    if (!fg) return c;
+    c.window = reinterpret_cast<uintptr_t>(fg);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    c.own_window = pid == GetCurrentProcessId();
+    c.process = process_name_of(fg);
+    c.title = window_title(fg);
+
+    uia::CoScope co;
+    auto ua = uia::automation();
+    uia::ComPtr<IUIAutomation2> ua2;  // do not hang on an unresponsive app
+    if (ua && SUCCEEDED(ua.As(&ua2))) {
+        ua2->put_ConnectionTimeout(1000);
+        ua2->put_TransactionTimeout(1000);
+    }
+    c.password = focus_is_password(ua.Get(), fg);
+    if (auto e = focused(ua.Get())) {
+        CONTROLTYPEID type = 0;
+        e->get_CurrentControlType(&type);
+        c.role = role_name(type);
+        BSTR b = nullptr;
+        if (SUCCEEDED(e->get_CurrentName(&b))) c.name = trim(uia::take_bstr(b));
+    }
+    // Multi-line editors built on classic controls report "edit" or "pane": Enter there is just a new line.
+    if (HWND h = win32_focus(fg)) {
+        std::wstring cls = class_of(h);
+        bool multiline = (cls == L"edit" || cls.rfind(L"richedit", 0) == 0) && (GetWindowLongW(h, GWL_STYLE) & ES_MULTILINE);
+        if (multiline || cls == L"scintilla") c.role = "document";
+    }
+    if (class_of(fg) == L"#32770" || GetWindow(fg, GW_OWNER)) c.dialog_text = dialog_text(ua.Get(), fg);
+    return c;
+}
+
 }  // namespace
 
 void register_input_tools(Registry& r) {
-    r.add({"type_text", "Type text into the active window as if typed on the keyboard. Newlines press Enter.",
+    const InputProbe probe{look_at_front, [](const app::InputContext& c) {
+                               force_foreground(reinterpret_cast<HWND>((uintptr_t)c.window));
+                               Sleep(200);
+                           }};
+
+    r.add(guard_input({"type_text", "Type text into the active window as if typed on the keyboard. Newlines press Enter.",
            schema_object({{"text", prop_string("The text to type")}}, {"text"}), Tier::Safe,
            [](const json& a) -> std::string {
                std::wstring w = widen(a.value("text", ""));
                if (w.empty()) return "Error: nothing to type";
                if (w.size() > 2000) return "Error: text too long (max 2000 characters)";
-               std::vector<INPUT> batch;
-               auto flush = [&] {
-                   if (!batch.empty()) { SendInput((UINT)batch.size(), batch.data(), sizeof(INPUT)); batch.clear(); Sleep(15); }
+               uia::CoScope co;
+               auto ua = uia::automation();
+               HWND window = GetForegroundWindow();
+               auto still_ok = [&] {
+                   return GetForegroundWindow() == window && !cancel_requested() && !focus_is_password(ua.Get(), window);
                };
-               for (wchar_t c : w) {
-                   if (c == L'\r') continue;
-                   if (c == L'\n') {
-                       batch.push_back(key_input(VK_RETURN, true, false));
-                       batch.push_back(key_input(VK_RETURN, false, false));
-                   } else {
-                       INPUT d{}, u{};
-                       d.type = u.type = INPUT_KEYBOARD;
-                       d.ki.wScan = u.ki.wScan = c;
-                       d.ki.dwFlags = KEYEVENTF_UNICODE;
-                       u.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-                       batch.push_back(d);
-                       batch.push_back(u);
-                   }
-                   if (batch.size() >= 60) flush();
-               }
-               flush();
+               if (!uia::send_text(w, still_ok)) return "Error: stopped typing (cancelled or the focus moved).";
                return "Typed " + std::to_string(w.size()) + " characters";
            },
-           nullptr});
+           nullptr}, "text", true, probe));
 
-    r.add({"press_hotkey", "Press a keyboard shortcut or key, e.g. 'ctrl+s', 'alt+tab', 'win+d', 'ctrl+shift+t', 'enter', 'f5'.",
+    r.add(guard_input({"press_hotkey", "Press a keyboard shortcut or key, e.g. 'ctrl+s', 'alt+tab', 'win+d', 'ctrl+shift+t', 'enter', 'f5'.",
            schema_object({{"keys", prop_string("Keys joined with '+', e.g. ctrl+c")}}, {"keys"}), Tier::Safe,
            [](const json& a) -> std::string {
                std::string spec = to_lower(a.value("keys", ""));
@@ -113,7 +210,7 @@ void register_input_tools(Registry& r) {
                SendInput((UINT)in.size(), in.data(), sizeof(INPUT));
                return "Pressed " + spec;
            },
-           nullptr});
+           nullptr}, "keys", false, probe));
 
     r.add({"scroll", "Scroll the mouse wheel in the active window.",
            schema_object({{"direction", prop_enum("Scroll direction", {"up", "down", "left", "right"})},
@@ -129,6 +226,7 @@ void register_input_tools(Registry& r) {
                in.mi.dwFlags = horiz ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL;
                int sign = (d == "up" || d == "right") ? 1 : -1;
                in.mi.mouseData = (DWORD)(sign * WHEEL_DELTA * amount);
+               in.mi.dwExtraInfo = win_hotkey::kReplayMarker;
                SendInput(1, &in, sizeof(INPUT));
                return "Scrolled " + d + " " + std::to_string(amount);
            },

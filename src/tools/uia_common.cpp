@@ -6,6 +6,7 @@
 #include <mutex>
 #include <vector>
 
+#include "input/win_hotkey.h"
 #include "util.h"
 
 namespace vc::tools::uia {
@@ -47,6 +48,7 @@ void key_event(WORD vk, bool down) {
     in.ki.wVk = vk;
     in.ki.wScan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
     in.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+    in.ki.dwExtraInfo = win_hotkey::kReplayMarker;
     SendInput(1, &in, sizeof(in));
 }
 
@@ -79,9 +81,11 @@ bool send_text(const std::wstring& w, const std::function<bool()>& still_ok) {
             d.ki.dwFlags = KEYEVENTF_UNICODE;
             u.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
         }
+        d.ki.dwExtraInfo = u.ki.dwExtraInfo = win_hotkey::kReplayMarker;
         batch.push_back(d);
         batch.push_back(u);
-        if (batch.size() >= 60 && !flush()) return false;
+        // Tab and Enter can move the focus (e.g. onto a password field): check again right after them.
+        if ((batch.size() >= 60 || c == L'\t' || c == L'\n') && !flush()) return false;
     }
     return flush();
 }
@@ -94,6 +98,7 @@ void mouse_move(int x, int y) {
     in.mi.dx = (LONG)((x - vx) * 65535.0 / std::max(1, vw - 1) + 0.5);
     in.mi.dy = (LONG)((y - vy) * 65535.0 / std::max(1, vh - 1) + 0.5);
     in.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    in.mi.dwExtraInfo = win_hotkey::kReplayMarker;
     SendInput(1, &in, sizeof(INPUT));
 }
 
@@ -102,6 +107,7 @@ void mouse_button(Button b, bool down) {
     INPUT in{};
     in.type = INPUT_MOUSE;
     in.mi.dwFlags = right ? (down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP) : (down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP);
+    in.mi.dwExtraInfo = win_hotkey::kReplayMarker;
     SendInput(1, &in, sizeof(INPUT));
 }
 

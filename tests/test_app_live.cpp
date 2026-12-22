@@ -6,7 +6,10 @@
 #include <string>
 
 #include "test.h"
+#include <windows.h>
+
 #include "tools/builtin.h"
+#include "tools/invoke.h"
 #include "util.h"
 
 using namespace vc;
@@ -63,4 +66,43 @@ TEST(app_control_live) {
     CHECK(call("app_snapshot", {}).find("On page two") != std::string::npos);
     CHECK(call("app_click", {{"text", "On page two"}, {"action", "right"}}).find("Right-clicked") == 0);
     CHECK(call("app_click", {{"x", 1}, {"y", 1}}).find("Error") == 0);  // outside the scratch window
+}
+
+// The same scratch window for the blind keyboard tools: the guard has to read the real focused control.
+TEST(keyboard_guard_live) {
+    const char* title = std::getenv("VC_LIVE_UI_TEST");
+    if (!title) return;
+    tools::Registry r;
+    tools::register_builtin_tools(r);
+    int asked = 0;
+    tools::ScopedCall scope({"", [&](const std::string& what) { ++asked; std::printf("  [asked] %s\n", what.c_str()); return false; },
+                             {}, nullptr});
+    auto ours = [&] {
+        char now[256] = {};
+        GetWindowTextA(GetForegroundWindow(), now, sizeof(now));
+        return std::string(now) == title;
+    };
+    auto call = [&](const char* tool, const nlohmann::json& args) -> std::string {
+        if (!ours()) return "(scratch window not in front: skipped)";  // never type anywhere else
+        std::string out = tools::invoke(r, tool, args).result;
+        std::printf("> %s %s\n%s\n", tool, args.dump().c_str(), out.c_str());
+        return out;
+    };
+    tools::invoke(r, "app_snapshot", {{"window", title}});
+    CHECK(ours());
+    if (!ours()) return;
+    call("app_click", {{"text", "Notes"}});
+    CHECK(call("type_text", {{"text", "typed blind"}}).find("Typed") == 0 && asked == 0);
+    Sleep(300);
+    CHECK(call("app_get_text", {}).find("typed blind") != std::string::npos);
+    CHECK(call("press_hotkey", {{"keys", "ctrl+a"}}).find("Pressed") == 0 && asked == 0);
+    call("press_hotkey", {{"keys", "enter"}});  // a text box that is not a search box
+    CHECK(asked == 1);
+    call("app_click", {{"text", "Secret"}});
+    CHECK(call("type_text", {{"text", "nope"}}).find("password") != std::string::npos);
+    CHECK(call("press_hotkey", {{"keys", "ctrl+v"}}).find("password") != std::string::npos);
+    CHECK(call("press_hotkey", {{"keys", "tab"}}).find("Pressed") == 0 && asked == 1);
+    call("app_click", {{"text", "Beta"}});
+    call("press_hotkey", {{"keys", "delete"}});
+    CHECK(asked == 2);
 }

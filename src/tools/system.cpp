@@ -9,6 +9,7 @@
 
 #include "tools/builtin.h"
 #include "tools/win_util.h"
+#include "input/win_hotkey.h"
 #include "util.h"
 
 using Microsoft::WRL::ComPtr;
@@ -47,6 +48,7 @@ void send_key(WORD vk) {
     in[0].ki.wVk = in[1].ki.wVk = vk;
     in[0].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
     in[1].ki.dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP;
+    in[0].ki.dwExtraInfo = in[1].ki.dwExtraInfo = win_hotkey::kReplayMarker;
     SendInput(2, in, sizeof(INPUT));
 }
 
