@@ -37,8 +37,8 @@ std::string risky_warning(const platform::Binding& b) {
 
 }  // namespace
 
-BindingCapture::BindingCapture(platform::HotkeyListener* listener, QWidget* parent)
-    : QWidget(parent), listener_(listener), life_(std::make_shared<Lifetime>()) {
+BindingCapture::BindingCapture(platform::HotkeyListener* listener, QWidget* parent, bool optional)
+    : QWidget(parent), listener_(listener), life_(std::make_shared<Lifetime>()), optional_(optional) {
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(8);
@@ -54,7 +54,7 @@ BindingCapture::BindingCapture(platform::HotkeyListener* listener, QWidget* pare
     change_btn_ = new QPushButton(QStringLiteral("Change"), this);
     change_btn_->setObjectName(QStringLiteral("secondary"));
     change_btn_->setToolTip(QStringLiteral("Click, then press the key or mouse button you want to hold"));
-    reset_btn_ = new QPushButton(QStringLiteral("Reset to default"), this);
+    reset_btn_ = new QPushButton(optional_ ? QStringLiteral("Clear") : QStringLiteral("Reset to default"), this);
     reset_btn_->setObjectName(QStringLiteral("secondary"));
     row->addWidget(change_btn_);
     row->addWidget(reset_btn_);
@@ -96,7 +96,7 @@ BindingCapture::BindingCapture(platform::HotkeyListener* listener, QWidget* pare
         refresh_permission();
     });
 
-    bindings_ = platform::Binding::parse_list(kDefaultBinding);
+    if (!optional_) bindings_ = platform::Binding::parse_list(kDefaultBinding);
     refresh_permission();
     rebuild_chips();
     update_ui();
@@ -116,8 +116,9 @@ void BindingCapture::set_bindings(const std::vector<platform::Binding>& bindings
         if (!b.valid() || static_cast<int>(bindings_.size()) >= kMaxBindings) continue;
         if (std::find(bindings_.begin(), bindings_.end(), b) != bindings_.end()) continue;
         bindings_.push_back(b);
+        if (optional_) break;
     }
-    if (bindings_.empty()) bindings_ = platform::Binding::parse_list(kDefaultBinding);
+    if (bindings_.empty() && !optional_) bindings_ = platform::Binding::parse_list(kDefaultBinding);
     rebuild_chips();
     update_ui();
 }
@@ -160,7 +161,7 @@ bool BindingCapture::add_binding(const platform::Binding& b) {
 void BindingCapture::remove_binding(int index) {
     if (index < 0 || index >= static_cast<int>(bindings_.size())) return;
     bindings_.erase(bindings_.begin() + index);
-    if (bindings_.empty()) bindings_ = platform::Binding::parse_list(kDefaultBinding);
+    if (bindings_.empty() && !optional_) bindings_ = platform::Binding::parse_list(kDefaultBinding);
     set_status(QString());
     rebuild_chips();
     update_ui();
@@ -169,8 +170,8 @@ void BindingCapture::remove_binding(int index) {
 
 void BindingCapture::reset_to_default() {
     if (capturing_) cancel_capture();
-    bindings_ = platform::Binding::parse_list(kDefaultBinding);
-    set_status(QStringLiteral("Reset to the default (Mouse 4 - Back)."));
+    bindings_ = platform::Binding::parse_list(optional_ ? "" : kDefaultBinding);
+    set_status(optional_ ? QString() : QStringLiteral("Reset to the default (Mouse 4 - Back)."));
     rebuild_chips();
     update_ui();
     emit bindingsChanged();
@@ -225,6 +226,7 @@ void BindingCapture::handle_captured(const platform::Binding& b) {
         update_ui();
         return;
     }
+    if (optional_) bindings_.clear();  // a new choice replaces the old one
     switch (check_add(b)) {
     case AddResult::Ok: break;
     case AddResult::Invalid: set_status(QStringLiteral("That key or button cannot be used.")); update_ui(); return;
@@ -244,7 +246,7 @@ void BindingCapture::rebuild_chips() {
         delete item;
     }
     if (bindings_.empty()) {
-        auto* none = new QLabel(QStringLiteral("No push-to-talk binding set."), chip_host_);
+        auto* none = new QLabel(optional_ ? QStringLiteral("Not set") : QStringLiteral("No push-to-talk binding set."), chip_host_);
         none->setObjectName(QStringLiteral("hint"));
         chip_layout_->addWidget(none);
     }
@@ -271,9 +273,9 @@ void BindingCapture::rebuild_chips() {
 }
 
 void BindingCapture::update_ui() {
-    change_btn_->setEnabled(!capturing_ && static_cast<int>(bindings_.size()) < kMaxBindings);
+    change_btn_->setEnabled(!capturing_ && (optional_ || static_cast<int>(bindings_.size()) < kMaxBindings));
     change_btn_->setText(capturing_ ? QStringLiteral("Listening...") : QStringLiteral("Change"));
-    reset_btn_->setEnabled(!capturing_ && serialized() != kDefaultBinding);
+    reset_btn_->setEnabled(!capturing_ && serialized() != (optional_ ? "" : kDefaultBinding));
 
     status_label_->setVisible(!status_label_->text().isEmpty());
 
@@ -281,7 +283,7 @@ void BindingCapture::update_ui() {
     warning_label_->setText(QString::fromStdString(warn));
     warning_label_->setVisible(!warn.empty());
 
-    const QString perm = listener_ ? QString::fromStdString(listener_->permission_problem()) : QString();
+    const QString perm = listener_ && !optional_ ? QString::fromStdString(listener_->permission_problem()) : QString();
     permission_label_->setText(perm);
     permission_label_->setVisible(!perm.isEmpty());
     permission_btn_->setVisible(!perm.isEmpty());

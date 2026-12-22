@@ -116,6 +116,7 @@ Services make_default_services() {
     s.make_audio_sink = [] { return std::make_unique<PlayerSink>(); };
     s.make_provisioner = [] { return std::make_unique<ProvisionAdapter>(); };
     s.make_hotkeys = [] { return platform::make_hotkey_listener(); };
+    s.make_typist = [](tools::Registry& r) { return dictation::make_typist(r); };
     s.make_provider = [](const std::string& provider, const std::string& base_url, const std::string& model,
                          const std::string& api_key) {
         return agent::make_provider(provider, base_url, model, api_key);

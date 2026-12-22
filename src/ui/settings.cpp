@@ -22,6 +22,7 @@
 #include "tools/plugins.h"
 #include "tools/registry.h"
 #include <shellapi.h>
+#include "dictation/dictation.h"
 #include "platform/binding_util.h"
 #include "platform/hotkey.h"
 #include "ui/theme.h"
@@ -39,6 +40,7 @@ enum : int {
     ID_TIER = 120, ID_DOWNLOAD, ID_DLCANCEL,
     ID_PTT = 140, ID_CORNER, ID_BACKEND, ID_UPDATE, ID_TTS, ID_SUPPRESS, ID_AUTOSTART, ID_HUDMON, ID_SCREENSHOTS,
     ID_BIND_ADD = 150, ID_BIND_RESET, ID_CHIP0 = 152,  // ID_CHIP0 + index (0..2)
+    ID_DICT_SET = 156, ID_DICT_CLEAR,
     ID_SAVE = 160,
     ID_SK_NEW = 200, ID_SK_NAME, ID_SK_DESC, ID_SK_INSTR, ID_SK_SAVE, ID_SK_DELETE,
     ID_CV_TEXT = 210, ID_CV_CLEAR,
@@ -99,7 +101,7 @@ private:
     void on_chip_click(int id);
     void remove_binding(int index);
     void reset_bindings();
-    void start_capture(bool add);
+    void start_capture(bool add, bool dictation = false);
     void cancel_capture();
     void finish_capture(const platform::Binding& b);
     void update_binding_ui();
@@ -209,6 +211,8 @@ private:
     int sel_binding_ = 0;
     bool capturing_ = false;
     bool capture_add_ = false;
+    bool capture_dict_ = false;                // the running capture is for the dictation binding
+    std::vector<platform::Binding> dictation_;  // at most one; empty = dictation off
     int capture_index_ = 0;
     int capture_gen_ = 0;
     std::wstring capture_status_;
@@ -439,15 +443,21 @@ void Window::build_general(int LX, int RX, int CW, int PAD) {
     if ((int)bindings_.size() > 3) bindings_.resize(3);
     sel_binding_ = 0;
     rebuild_chips();
+    // dictation binding: one button showing it (click to set) and Clear
+    add_label(L"Dictation", RX + PAD, 278, 110, 16);
+    dictation_ = platform::Binding::parse_list(cfg_.dictation_bindings);
+    if (dictation_.size() > 1) dictation_.resize(1);
+    add_button(ID_DICT_SET, BtnKind::Secondary, L"", RX + PAD + 118, 270, IW - 118 - 72, 32);
+    add_button(ID_DICT_CLEAR, BtnKind::Secondary, L"Clear", RX + PAD + IW - 64, 270, 64, 32);
 
-    ry = 272;
+    ry = 310;
     {   // HUD position and monitor share one row
         int half = (IW - 12) / 2;
         add_dropdown(ID_CORNER, L"HUD position", {L"Bottom right", L"Bottom left"}, cfg_.corner == "bottom_left" ? 1 : 0, RX + PAD, ry, half);
         add_dropdown(ID_HUDMON, L"HUD monitor", {L"Main monitor", L"Monitor of the active window"}, cfg_.hud_monitor == "active" ? 1 : 0,
                      RX + PAD + half + 12, ry, half);
     }
-    ry += 62;
+    ry += 60;
     int bsel = 0;
     for (int i = 0; i < 4; ++i) if (cfg_.backend_override == kBackendValues[i]) bsel = i;
     add_dropdown(ID_BACKEND, L"Speech engine", {L"Auto-detect  (recommended)", L"NVIDIA GPU  (CUDA)", L"AMD / Intel GPU  (DirectML)", L"CPU only"}, bsel,
@@ -457,15 +467,14 @@ void Window::build_general(int LX, int RX, int CW, int PAD) {
         std::string gpu = hw_.best() ? hw_.best()->name : "no GPU detected";
         labels_.push_back({widen("Detected: " + gpu), detected_rc_, Style::Small, true, 0});
     }
-    ry += 62;
+    ry += 60;
     add_dropdown(ID_UPDATE, L"Updates", {L"Install updates automatically", L"Notify me only", L"Never check"},
                  cfg_.update_mode == "notify" ? 1 : cfg_.update_mode == "off" ? 2 : 0, RX + PAD, ry, IW);
-    ry += 62;
-    add_toggle(ID_TTS, L"Speak answers aloud", cfg_.tts_enabled, RX + PAD, ry, IW);
+    ry += 60;
+    add_toggle(ID_TTS, L"Speak answers aloud", cfg_.tts_enabled, RX + PAD, ry, (IW - 12) / 2);
+    add_toggle(ID_AUTOSTART, L"Start with Windows", cfg_.autostart, RX + PAD + (IW - 12) / 2 + 12, ry, (IW - 12) / 2);
     ry += 34;
     add_toggle(ID_SUPPRESS, L"Block default action while held", cfg_.suppress_default_action, RX + PAD, ry, IW);
-    ry += 34;
-    add_toggle(ID_AUTOSTART, L"Start with Windows", cfg_.autostart, RX + PAD, ry, IW);
     update_binding_ui();
 
     // ---- right: privacy card (kept directly under the controls card)
@@ -529,7 +538,7 @@ void Window::rebuild_chips() {
     }
     chip_ids_.clear();
     DWORD vis = page_ == 0 ? WS_VISIBLE : 0;
-    if (capturing_) {
+    if (capturing_ && !capture_dict_) {
         int id = ID_CHIP0;
         HWND b = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | vis | WS_TABSTOP | BS_OWNERDRAW, S(bind_x_), S(bind_y_), S(bind_w_), S(34),
                                  hwnd_, (HMENU)(INT_PTR)id, inst_, nullptr);
@@ -549,7 +558,7 @@ void Window::rebuild_chips() {
 
 void Window::on_chip_click(int id) {
     if (capturing_) {
-        if (id == ID_CHIP0) cancel_capture();
+        if (id == ID_CHIP0 && !capture_dict_) cancel_capture();
         return;
     }
     int idx = id - ID_CHIP0;
@@ -591,7 +600,7 @@ void Window::reset_bindings() {
     update_binding_ui();
 }
 
-void Window::start_capture(bool add) {
+void Window::start_capture(bool add, bool dictation) {
     if (capturing_) {
         cancel_capture();
         return;
@@ -605,6 +614,7 @@ void Window::start_capture(bool add) {
     if (bindings_.empty()) bindings_ = platform::Binding::parse_list("mouse:x1");
     capturing_ = true;
     capture_add_ = add;
+    capture_dict_ = dictation;
     capture_index_ = add ? -1 : std::clamp(sel_binding_, 0, (int)bindings_.size() - 1);
     capture_status_.clear();
     sel_binding_ = std::clamp(sel_binding_, 0, (int)bindings_.size() - 1);
@@ -639,7 +649,11 @@ void Window::finish_capture(const platform::Binding& b) {
     if (b.valid()) {
         std::string desc = b.describe();
         if (!desc.empty()) {
-            if (capture_add_) {
+            if (capture_dict_) {
+                dictation_ = {b};
+                capture_status_ = L"Dictation: " + widen(desc) + L".";
+                ok = true;
+            } else if (capture_add_) {
                 if ((int)bindings_.size() < 3) {
                     bindings_.push_back(b);
                     sel_binding_ = (int)bindings_.size() - 1;
@@ -661,13 +675,19 @@ void Window::finish_capture(const platform::Binding& b) {
 
 void Window::update_binding_ui() {
     if (HWND b = GetDlgItem(hwnd_, ID_PTT)) {
-        set_caption(ID_PTT, capturing_ ? L"Cancel" : L"Change");
+        set_caption(ID_PTT, capturing_ && !capture_dict_ ? L"Cancel" : L"Change");
         EnableWindow(b, TRUE);
     }
     if (HWND b = GetDlgItem(hwnd_, ID_BIND_ADD)) EnableWindow(b, !capturing_ && (int)bindings_.size() < 3);
     if (HWND b = GetDlgItem(hwnd_, ID_BIND_RESET)) {
         bool is_default = bindings_.size() == 1 && bindings_[0].to_string() == "mouse:x1";
         EnableWindow(b, !capturing_ && !is_default);
+    }
+    if (GetDlgItem(hwnd_, ID_DICT_SET)) {
+        set_caption(ID_DICT_SET, capturing_ && capture_dict_ ? std::wstring(L"Press a key or button... (Esc)")
+                                 : dictation_.empty()        ? std::wstring(L"Not set - click to choose")
+                                                             : widen(dictation_[0].describe()));
+        EnableWindow(GetDlgItem(hwnd_, ID_DICT_CLEAR), !capturing_ && !dictation_.empty());
     }
     inval(bind_warn_rc_);
     for (int cid : chip_ids_)
@@ -754,7 +774,7 @@ void Window::draw_all() {
                 cv_.text(capture_status_, D2D1::RectF(bx, yy, bx + bw, yy + 16 * s), Style::Small, col(p.sub), Align::Left, false, true);
                 yy += 16 * s;
             }
-            auto lines = binding_warning_lines(bindings_, toggles_[ID_SUPPRESS]);
+            auto lines = binding_warning_lines(bindings_, toggles_[ID_SUPPRESS], dictation_);
             if (!lines.empty() && yy < bb) {
                 std::wstring wt;
                 for (size_t i = 0; i < lines.size(); ++i) {
@@ -1116,6 +1136,7 @@ void Window::do_save() {
     if (!key.empty()) secrets::set_key(c.provider, key);
     c.ptt_bindings = platform::Binding::list_to_string(bindings_);
     if (c.ptt_bindings.empty()) c.ptt_bindings = "mouse:x1";
+    c.dictation_bindings = platform::Binding::list_to_string(dictation_);
     c.corner = dd_sel(ID_CORNER) == 1 ? "bottom_left" : "bottom_right";
     c.hud_monitor = dd_sel(ID_HUDMON) == 1 ? "active" : "primary";
     std::string newbe = kBackendValues[std::clamp(dd_sel(ID_BACKEND), 0, 3)];
@@ -1629,6 +1650,12 @@ void Window::on_command(int id, int code) {
     case ID_PTT: start_capture(false); break;
     case ID_BIND_ADD: start_capture(true); break;
     case ID_BIND_RESET: reset_bindings(); break;
+    case ID_DICT_SET: start_capture(false, true); break;
+    case ID_DICT_CLEAR:
+        dictation_.clear();
+        capture_status_.clear();
+        update_binding_ui();
+        break;
     case ID_TTS: case ID_SUPPRESS: case ID_AUTOSTART: case ID_SCREENSHOTS:
         toggles_[id] = !toggles_[id];
         items_[id].info.selected = toggles_[id];
@@ -1735,13 +1762,19 @@ std::string lower_first(std::string s) {
 }
 }  // namespace
 
-std::vector<std::string> binding_warning_lines(const std::vector<platform::Binding>& bindings, bool suppress_default) {
+std::vector<std::string> binding_warning_lines(const std::vector<platform::Binding>& bindings, bool suppress_default,
+                                               const std::vector<platform::Binding>& dictation) {
     std::vector<std::string> out;
     auto add = [&](const std::string& line) {
         if (std::find(out.begin(), out.end(), line) == out.end()) out.push_back(line);
     };
-    for (size_t i = 0; i < bindings.size(); ++i) {
-        const auto& b = bindings[i];
+    for (const auto& d : dictation)  // first: the warning area only fits a few lines
+        for (const auto& b : bindings)
+            if (dictation::bindings_clash(b, d)) add("Dictation clashes with push-to-talk (" + b.describe() + "); choose another");
+    std::vector<platform::Binding> all = bindings;
+    all.insert(all.end(), dictation.begin(), dictation.end());
+    for (size_t i = 0; i < all.size(); ++i) {
+        const auto& b = all[i];
         std::string desc = b.describe();
         if (desc.empty()) continue;
         if (b.kind == platform::Binding::Kind::Mouse) {
@@ -1751,7 +1784,7 @@ std::vector<std::string> binding_warning_lines(const std::vector<platform::Bindi
             if (b.modifiers == 0 && b.key == "escape") add(desc + ": Esc cancels capture, choose another key");
             if (suppress_default && is_typing_key(b)) add(desc + ": typing that key will stop working in other apps");
         }
-        for (size_t j = 0; j < i; ++j) {
+        for (size_t j = 0; i < bindings.size() && j < i; ++j) {
             if (bindings[j] == b) {
                 add(desc + " is listed more than once");
                 break;

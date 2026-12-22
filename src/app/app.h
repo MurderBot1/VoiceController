@@ -40,6 +40,7 @@ private:
     void show_card(const core::Card& card) override;
     void remove_card(int id) override;
     void show_listening(const std::string& reply_hint) override;
+    void show_dictating() override;
     void hide_listening() override;
     void toast(core::CardKind kind, const std::string& title, const std::string& detail, double seconds) override;
     int selected_card() const override;

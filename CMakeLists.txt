@@ -70,7 +70,7 @@ set(VC_PORTABLE_SOURCES
     src/util.cpp
     src/agent/history.cpp src/agent/runner.cpp src/agent/skills.cpp
     src/agent/providers/convert.cpp src/agent/providers/providers.cpp src/agent/providers/model_manager.cpp
-    src/app/config.cpp src/app/secrets_file.cpp
+    src/app/config.cpp src/app/secrets_file.cpp src/dictation/dictation.cpp
     src/hw/backend_select.cpp
     src/net/sha256_portable.cpp
     src/tools/registry.cpp src/tools/skills_tool.cpp src/tools/create_tool.cpp src/tools/portable_tools.cpp src/tools/builtin_portable.cpp
@@ -114,7 +114,7 @@ target_link_libraries(voicecontroller_cli PRIVATE vc_portable_core)
 set(VC_PORTABLE_TEST_SOURCES
     tests/test_main.cpp tests/test_agent.cpp tests/test_history.cpp tests/test_skills.cpp tests/test_util.cpp
     tests/test_process.cpp tests/test_plugins.cpp tests/test_create_tool.cpp
-    tests/test_memory_routines.cpp tests/test_images.cpp)
+    tests/test_memory_routines.cpp tests/test_images.cpp tests/test_dictation.cpp)
 file(GLOB VC_PORTABLE_NEW_TESTS CONFIGURE_DEPENDS tests/portable/*.cpp)
 list(APPEND VC_PORTABLE_TEST_SOURCES ${VC_PORTABLE_NEW_TESTS})
 add_executable(vc_portable_tests ${VC_PORTABLE_EXCLUDE} ${VC_PORTABLE_TEST_SOURCES})

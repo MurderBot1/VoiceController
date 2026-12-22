@@ -12,6 +12,7 @@ struct Config {
     // push-to-talk
     std::string ptt_button = "xbutton1";  // xbutton1 | xbutton2 | both (legacy; kept in sync on save for older builds)
     std::string ptt_bindings = "mouse:x1";  // "a|b" of Binding strings, see platform/hotkey.h
+    std::string dictation_bindings;  // hold to type what you say; empty = dictation off
     bool suppress_default_action = true;
     int min_hold_ms = 200;
 

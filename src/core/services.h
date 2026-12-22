@@ -11,6 +11,7 @@
 #include "agent/runner.h"
 #include "agent/types.h"
 #include "app/config.h"
+#include "dictation/dictation.h"
 #include "hw/backend_select.h"
 #include "hw/gpu_detect.h"
 #include "platform/hotkey.h"
@@ -106,6 +107,7 @@ struct Services {
         run_process;
     std::function<agent::RunContext()> capture_foreground;
     std::function<void(const std::vector<float>& samples, int sample_rate)> save_audio;  // debug_save_audio
+    std::function<std::unique_ptr<dictation::Typist>(tools::Registry&)> make_typist;  // dictation
     Host host;
 };
 

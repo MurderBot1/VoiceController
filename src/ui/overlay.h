@@ -7,7 +7,7 @@
 
 namespace vc {
 
-enum class HudKind { Hidden, Listening, Transcribing, Thinking, Running, Done, Error, Info };
+enum class HudKind { Hidden, Listening, Transcribing, Thinking, Running, Done, Error, Info, Dictating };
 
 // Bottom-corner always-on-top HUD showing a stack of cards: one per conversation with an agent, plus short-lived
 // toasts and the live "Listening" card. Per-pixel-alpha layered window (Direct2D/DirectWrite) that never activates,

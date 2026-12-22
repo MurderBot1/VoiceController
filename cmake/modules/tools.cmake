@@ -5,11 +5,13 @@
 list(APPEND VC_UNIX_SOURCES
     src/posix/tools_unix_common.cpp
     src/tools/builtin_unix.cpp
+    src/posix/typist_unix.cpp
 )
 
 if(APPLE)
     enable_language(OBJCXX)
-    list(APPEND VC_UNIX_SOURCES src/mac/tools_mac.mm)
+    list(APPEND VC_UNIX_SOURCES src/mac/tools_mac.mm src/mac/typist_mac.mm)
+    list(APPEND VC_UNIX_LIBS "-framework Carbon")  # IsSecureEventInputEnabled
     # CGEventPost / AXIsProcessTrusted live in ApplicationServices (CoreGraphics + ApplicationServices).
     list(APPEND VC_UNIX_LIBS "-framework ApplicationServices")
 elseif(UNIX)

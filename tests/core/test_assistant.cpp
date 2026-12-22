@@ -930,3 +930,53 @@ TEST(assistant_start_runs_setup_progress_when_not_set_up) {
     CHECK(wait_ui(e.ui, [&] { return a->speech_ready() && a->idle(); }));
     CHECK(e.ui.open_settings_calls == 1 && e.ui.open_settings_first_run);
 }
+
+namespace {
+struct TypedLog {
+    std::mutex mu;
+    std::string text;
+    bool password = false;
+    std::string get() {
+        std::lock_guard<std::mutex> lk(mu);
+        return text;
+    }
+};
+struct FakeTypist : dictation::Typist {
+    TypedLog* out;
+    explicit FakeTypist(TypedLog* o) : out(o) {}
+    std::uint64_t focus_id() override { return 1; }
+    bool focus_is_password() override { return out->password; }
+    bool type(const std::string& t, std::string*) override {
+        std::lock_guard<std::mutex> lk(out->mu);
+        out->text += t;
+        return true;
+    }
+};
+}  // namespace
+
+TEST(assistant_dictation_types_without_the_agent) {
+    Env e("dictation");
+    TypedLog typed;
+    core::services().make_typist = [&](tools::Registry&) { return std::make_unique<FakeTypist>(&typed); };
+    e.cfg.dictation_bindings = "key:f13";
+    auto a = e.make();
+    a->start();
+    CHECK(wait_ui(e.ui, [&] { return a->speech_ready(); }));
+    CHECK(e.hotkeys && e.hotkeys->bindings.size() == 2);
+    if (!e.hotkeys || e.hotkeys->bindings.size() != 2) return;
+    platform::Binding d = e.hotkeys->bindings[1];
+    e.speech->transcript = "hello new line world";
+    e.hotkeys->fire(true, d);
+    CHECK(wait_ui(e.ui, [&] { return e.ui.listening; }));
+    e.hotkeys->fire(false, d);
+    CHECK(wait_ui(e.ui, [&] { return !typed.get().empty() && a->idle(); }));
+    CHECK(typed.get() == "Hello\nWorld ");
+    CHECK(e.ui.cards.empty());
+    CHECK(e.provider.call_count() == 0);
+    CHECK(history::load().empty());
+
+    // The command binding wins a clash: dictation is not registered on it.
+    e.cfg.dictation_bindings = "mouse:x1";
+    a->apply_config();
+    CHECK(e.hotkeys->bindings.size() == 1);
+}
