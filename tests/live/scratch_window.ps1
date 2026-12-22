@@ -1,4 +1,5 @@
 # Throwaway window for tests/test_app_live.cpp. Run it, then: $env:VC_LIVE_UI_TEST="VC scratch window"; vc_tests.exe
+# For tests/test_teach_live.cpp use $env:VC_LIVE_TEACH_TEST instead (one test per scratch window).
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $f = New-Object Windows.Forms.Form -Property @{ Text = "VC scratch window"; ClientSize = '520,420'; StartPosition = 'CenterScreen'; TopMost = $true }
 function New-Control($type, $x, $y, $w, $h, $props) {

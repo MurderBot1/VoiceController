@@ -26,6 +26,7 @@
 #include "tools/plugins.h"
 #include "tools/registry.h"
 #ifdef _WIN32
+#include "tools/teach_win.h"
 #include "tools/timers.h"
 #endif
 #include "util.h"
@@ -166,6 +167,7 @@ struct Assistant::Impl {
         quitting = true;
 #ifdef _WIN32
         tools::timers::set_notifier(nullptr);
+        teach::win::shutdown();  // discards a recording in progress
 #endif
         mcp.stop();
         if (hotkeys) hotkeys->stop();

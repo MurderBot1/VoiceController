@@ -41,6 +41,42 @@ ComPtr<IUIAutomationCondition> type_cond(IUIAutomation* ua, CONTROLTYPEID t) {
     return c;
 }
 
+const char* role_of(CONTROLTYPEID t) {
+    switch (t) {
+    case UIA_ButtonControlTypeId: case UIA_SplitButtonControlTypeId: return "button";
+    case UIA_HyperlinkControlTypeId: return "link";
+    case UIA_EditControlTypeId: return "textbox";
+    case UIA_DocumentControlTypeId: return "document";
+    case UIA_CheckBoxControlTypeId: return "checkbox";
+    case UIA_RadioButtonControlTypeId: return "radio";
+    case UIA_ComboBoxControlTypeId: return "dropdown";
+    case UIA_MenuItemControlTypeId: return "menuitem";
+    case UIA_TabItemControlTypeId: return "tab";
+    case UIA_ListItemControlTypeId: return "item";
+    case UIA_TreeItemControlTypeId: return "treeitem";
+    case UIA_DataItemControlTypeId: return "row";
+    case UIA_SliderControlTypeId: return "slider";
+    case UIA_SpinnerControlTypeId: return "spinner";
+    case UIA_HeaderItemControlTypeId: return "header";
+    default: return "element";
+    }
+}
+
+bool is_elevated(DWORD pid) {
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p) return true;
+    bool elevated = true;
+    HANDLE token = nullptr;
+    if (OpenProcessToken(p, TOKEN_QUERY, &token)) {
+        TOKEN_ELEVATION e{};
+        DWORD n = 0;
+        if (GetTokenInformation(token, TokenElevation, &e, sizeof(e), &n)) elevated = e.TokenIsElevated != 0;
+        CloseHandle(token);
+    }
+    CloseHandle(p);
+    return elevated;
+}
+
 void key_event(WORD vk, bool down) {
     INPUT in{};
     in.type = INPUT_KEYBOARD;
