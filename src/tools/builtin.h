@@ -16,6 +16,7 @@ void register_browser_tools_unix(Registry&);  // macOS/Linux browser tools (A12 
 void register_create_tool(Registry&);
 void register_memory_tools(Registry&);
 void register_routine_tools(Registry&);
+void register_dev_tools(Registry&);  // project folders, git, CI, build/test (all platforms)
 void register_screen_tools(Registry&);  // Windows: read_screen, look_at_screen
 // Windows only.
 void register_file_manage_tools(Registry&);

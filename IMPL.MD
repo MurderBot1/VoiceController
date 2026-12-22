@@ -425,6 +425,8 @@ The settings window now has a left sidebar with **Settings**, **Skills** and **C
 
 ### Per-request tool selection
 `src/tools/selector.*` (portable): only the tool groups a request points at are sent to the model (local keyword match, the previous turn's groups for follow-ups, the active browser window). `open_app`, `open_url`, `web_search`, `window_action`, plugin tools and unknown tools are always sent; more than 8 MCP tools are sent per server by name. The model reaches anything else with `load_tools` (handled in the agent loop; up to two such rounds are free of the step limit). Tiers and confirmations are unchanged. `llm.select_tools: false` in config.json sends everything. A new built-in tool should be added to a group in `selector.cpp` (otherwise it is always sent).
+### Developer tools (all OSes)
+`src/tools/dev_tools.cpp` + `dev_projects.*`: registered project folders (`<app data>/dev_projects.json`), `open_project`, `git_status` / `git_log` / `git_pull` (confirm), `ci_status` (gh CLI), `run_project_command` (configured build/test argv, confirm, no shell). Git runs with hooks, fsmonitor, submodule recursion and remote helpers off, and is refused when the repository's own config has any key not on an allowlist (filters, credential helpers, `core.sshCommand`, ...), because those run programs. `gh` is run outside the project with `-R owner/repo`. git and gh are looked up on PATH, never inside the project.
 
 ---
 

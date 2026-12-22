@@ -77,7 +77,8 @@ set(VC_PORTABLE_SOURCES
     src/agent/memory.cpp src/agent/routines.cpp src/agent/routine_scheduler.cpp src/tools/invoke.cpp
     src/tools/memory_tools.cpp src/tools/routine_tools.cpp
     src/tools/mcp_client.cpp src/tools/mcp.cpp
-    src/tools/timer_logic.cpp src/tools/timers.cpp)
+    src/tools/timer_logic.cpp src/tools/timers.cpp
+    src/tools/dev_projects.cpp src/tools/dev_tools.cpp)
 file(GLOB VC_PORTABLE_PLATFORM CONFIGURE_DEPENDS src/platform/*.cpp)   # process.cpp, sysinfo.cpp, ...
 list(APPEND VC_PORTABLE_SOURCES ${VC_PORTABLE_PLATFORM})
 if(EXISTS ${CMAKE_SOURCE_DIR}/src/tools/plugins.cpp)
@@ -117,7 +118,8 @@ set(VC_PORTABLE_TEST_SOURCES
     tests/test_main.cpp tests/test_agent.cpp tests/test_history.cpp tests/test_skills.cpp tests/test_util.cpp
     tests/test_process.cpp tests/test_plugins.cpp tests/test_create_tool.cpp
     tests/test_memory_routines.cpp tests/test_images.cpp tests/test_dictation.cpp tests/test_mcp.cpp
-    tests/test_selector.cpp tests/test_timers.cpp)
+    tests/test_selector.cpp tests/test_timers.cpp
+    tests/test_dev_tools.cpp)
 file(GLOB VC_PORTABLE_NEW_TESTS CONFIGURE_DEPENDS tests/portable/*.cpp)
 list(APPEND VC_PORTABLE_TEST_SOURCES ${VC_PORTABLE_NEW_TESTS})
 add_executable(vc_portable_tests ${VC_PORTABLE_EXCLUDE} ${VC_PORTABLE_TEST_SOURCES})

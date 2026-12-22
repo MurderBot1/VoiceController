@@ -33,6 +33,24 @@ void truncate_utf8(std::string& s, size_t max) {
     s.resize(n);
 }
 
+// Stores child output, bounded: the first max_output bytes, or (keep_tail) roughly the last ones.
+void collect(std::string& out, const char* data, size_t n, const ProcessOptions& opts) {
+    if (opts.keep_tail) {
+        out.append(data, n);
+        if (out.size() > opts.max_output * 2 + 4096) out.erase(0, out.size() - opts.max_output);
+    } else if (out.size() <= opts.max_output) {
+        out.append(data, n);
+    }
+}
+
+void finish_output(std::string& s, const ProcessOptions& opts) {
+    if (!opts.keep_tail) return truncate_utf8(s, opts.max_output);
+    if (s.size() <= opts.max_output) return;
+    size_t from = s.size() - opts.max_output;
+    while (from < s.size() && (static_cast<unsigned char>(s[from]) & 0xC0) == 0x80) ++from;
+    s.erase(0, from);
+}
+
 #ifdef _WIN32
 
 std::wstring widen_utf8(const std::string& s) {
@@ -163,17 +181,18 @@ ProcessResult run_impl(const std::vector<std::string>& argv, const ProcessOption
         if (!PeekNamedPipe(out_rd, nullptr, 0, nullptr, &avail, nullptr) || !avail) return false;
         DWORD got = 0;
         if (!ReadFile(out_rd, buf, std::min<DWORD>(avail, sizeof(buf)), &got, nullptr) || !got) return false;
-        if (r.output.size() <= opts.max_output) r.output.append(buf, got);  // keep draining but stop storing
+        collect(r.output, buf, got, opts);  // always drain
         return true;
     };
     for (;;) {
-        if (pump()) continue;
+        bool stop = opts.cancel && opts.cancel->load();
+        if (!stop && pump() && GetTickCount64() <= deadline) continue;
         if (WaitForSingleObject(pi.hProcess, 20) == WAIT_OBJECT_0) {
             while (pump()) {}
             break;
         }
-        if (GetTickCount64() > deadline) {
-            r.timed_out = true;
+        if (stop || GetTickCount64() > deadline) {
+            (stop ? r.cancelled : r.timed_out) = true;
             if (job) TerminateJobObject(job, 1); else TerminateProcess(pi.hProcess, 1);
             WaitForSingleObject(pi.hProcess, 2000);
             while (pump()) {}
@@ -182,7 +201,7 @@ ProcessResult run_impl(const std::vector<std::string>& argv, const ProcessOption
     }
     DWORD code = 0;
     GetExitCodeProcess(pi.hProcess, &code);
-    r.exit_code = r.timed_out ? -1 : (int)code;
+    r.exit_code = r.timed_out || r.cancelled ? -1 : (int)code;
     CloseHandle(pi.hProcess);
     CloseHandle(out_rd);  // unblocks a writer stuck on a full pipe (broken pipe)
     if (writer.joinable()) {
@@ -191,7 +210,7 @@ ProcessResult run_impl(const std::vector<std::string>& argv, const ProcessOption
         writer.join();
     }
     if (job) CloseHandle(job);
-    truncate_utf8(r.output, opts.max_output);
+    finish_output(r.output, opts);
     return r;
 }
 
@@ -270,16 +289,17 @@ ProcessResult run_impl(const std::vector<std::string>& argv, const ProcessOption
     while (out_open) {
         auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now()).count();
         if (left <= 0) { r.timed_out = true; break; }
+        if (opts.cancel && opts.cancel->load()) { r.cancelled = true; break; }
         pollfd fds[2];
         int nf = 0;
         fds[nf++] = {out_fd, POLLIN, 0};
         if (in_fd >= 0) fds[nf++] = {in_fd, POLLOUT, 0};
-        int pr = poll(fds, nf, (int)std::min<long long>(left, 1000));
+        int pr = poll(fds, nf, (int)std::min<long long>(left, opts.cancel ? 100 : 1000));
         if (pr < 0) { if (errno == EINTR) continue; break; }
         if (pr == 0) continue;
         if (fds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
             ssize_t got = read(out_fd, buf, sizeof(buf));
-            if (got > 0) { if (r.output.size() <= opts.max_output) r.output.append(buf, (size_t)got); }
+            if (got > 0) collect(r.output, buf, (size_t)got, opts);
             else if (got == 0 || (errno != EINTR && errno != EAGAIN)) out_open = false;
         }
         if (in_fd >= 0 && nf > 1 && (fds[1].revents & (POLLOUT | POLLERR | POLLHUP))) {
@@ -291,9 +311,10 @@ ProcessResult run_impl(const std::vector<std::string>& argv, const ProcessOption
     if (in_fd >= 0) close(in_fd);
     close(out_fd);
 
-    if (r.timed_out) kill(-pid, SIGKILL);
+    bool killed = r.timed_out || r.cancelled;
+    if (killed) kill(-pid, SIGKILL);
     int status = 0;
-    if (!r.timed_out) {
+    if (!killed) {
         // Output closed; the child normally exits right away, but guard against one that closed stdout and keeps running.
         for (;;) {
             pid_t w = waitpid(pid, &status, WNOHANG);
@@ -305,10 +326,10 @@ ProcessResult run_impl(const std::vector<std::string>& argv, const ProcessOption
     } else {
         waitpid(pid, &status, 0);
     }
-    if (r.timed_out) r.exit_code = -1;
+    if (r.timed_out || r.cancelled) r.exit_code = -1;
     else if (WIFEXITED(status)) r.exit_code = WEXITSTATUS(status);
     else if (WIFSIGNALED(status)) r.exit_code = 128 + WTERMSIG(status);
-    truncate_utf8(r.output, opts.max_output);
+    finish_output(r.output, opts);
     return r;
 }
 

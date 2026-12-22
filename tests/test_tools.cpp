@@ -30,7 +30,9 @@ TEST(registry_has_all_v1_tools_with_valid_schemas) {
                            "run_powershell", "create_skill", "browser_snapshot", "browser_click", "browser_type", "browser_navigate", "browser_get_text", "browser_tabs", "create_tool", "delete_tool",
                            "set_timer", "list_timers", "cancel_timer", "snooze_timer", "remember", "list_memories", "forget", "save_routine", "list_routines", "run_routine", "delete_routine", "read_screen", "look_at_screen",
                            "app_snapshot", "app_click", "app_drag", "app_type", "app_get_text", "wait_for_window",
-                           "list_monitors", "move_window", "save_layout", "apply_layout", "list_layouts", "delete_layout"};
+                           "list_monitors", "move_window", "save_layout", "apply_layout", "list_layouts", "delete_layout",
+                           "register_project", "list_projects", "remove_project", "set_project_command", "open_project", "git_status",
+                           "git_log", "git_pull", "ci_status", "run_project_command"};
     for (auto n : names) {
         auto* t = reg().find(n);
         CHECK(t != nullptr);
@@ -38,7 +40,7 @@ TEST(registry_has_all_v1_tools_with_valid_schemas) {
         CHECK(t->parameters["type"] == "object" && t->parameters.contains("properties"));
         CHECK(!t->description.empty() && t->run);
     }
-    CHECK(reg().size() == 81);
+    CHECK(reg().size() == 91);
 }
 
 TEST(safety_tiers) {
