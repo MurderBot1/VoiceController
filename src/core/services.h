@@ -16,6 +16,7 @@
 #include "hw/gpu_detect.h"
 #include "platform/hotkey.h"
 #include "platform/process.h"
+#include "tools/capture_host.h"
 
 namespace vc::core {
 
@@ -108,6 +109,7 @@ struct Services {
     std::function<agent::RunContext()> capture_foreground;
     std::function<void(const std::vector<float>& samples, int sample_rate)> save_audio;  // debug_save_audio
     std::function<std::unique_ptr<dictation::Typist>(tools::Registry&)> make_typist;  // dictation
+    tools::capture::Host capture;  // screenshots and screen recording (empty where not supported)
     Host host;
 };
 

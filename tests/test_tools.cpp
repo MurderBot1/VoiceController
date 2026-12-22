@@ -1,6 +1,7 @@
 #include <filesystem>
 #include <fstream>
 
+#include "agent/routines.h"
 #include "test.h"
 #include "tools/builtin.h"
 #include "tools/registry.h"
@@ -33,7 +34,8 @@ TEST(registry_has_all_v1_tools_with_valid_schemas) {
                            "list_monitors", "move_window", "save_layout", "apply_layout", "list_layouts", "delete_layout",
                            "register_project", "list_projects", "remove_project", "set_project_command", "open_project", "git_status",
                            "git_log", "git_pull", "ci_status", "run_project_command",
-                           "ui_step", "start_watching", "stop_watching"};
+                           "ui_step", "start_watching", "stop_watching",
+                           "screenshot", "screen_record", "stop_recording", "open_last_capture"};
     for (auto n : names) {
         auto* t = reg().find(n);
         CHECK(t != nullptr);
@@ -41,7 +43,7 @@ TEST(registry_has_all_v1_tools_with_valid_schemas) {
         CHECK(t->parameters["type"] == "object" && t->parameters.contains("properties"));
         CHECK(!t->description.empty() && t->run);
     }
-    CHECK(reg().size() == 94);
+    CHECK(reg().size() == 98);
 }
 
 TEST(safety_tiers) {
@@ -49,6 +51,16 @@ TEST(safety_tiers) {
     CHECK(reg().find("lock_screen")->tier == tools::Tier::Confirm);
     CHECK(reg().find("close_app")->tier == tools::Tier::Moderate);
     CHECK(reg().find("set_volume")->tier == tools::Tier::Safe);
+}
+
+// Unattended routine triggers must not take screenshots or start recordings: they only run Safe tools.
+TEST(capture_tools_are_not_safe_tier_and_no_snipping_tool) {
+    for (auto n : {"screenshot", "screen_record", "open_last_capture"}) {
+        CHECK(reg().find(n)->tier == tools::Tier::Moderate);
+        CHECK(!vc::routines::allowed_unattended(reg(), n));
+    }
+    CHECK(run("open_app", {{"name", "Screenshot"}}).find("use the screenshot") != std::string::npos);
+    CHECK(run("open_app", {{"name", "screen recorder"}}).rfind("Error", 0) == 0);
 }
 
 TEST(powershell_readonly_allowlist) {

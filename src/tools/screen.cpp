@@ -232,6 +232,10 @@ bool ocr(const Capture& c, std::vector<Line>& lines, std::string& error) {
     return ok;
 }
 
+bool encode_png(const Capture& c, std::vector<unsigned char>& out) {
+    return !c.empty() && wic_encode(c, GUID_ContainerFormatPng, out);
+}
+
 agent::Image encode(const Capture& c, int max_edge, int& out_w, int& out_h) {
     agent::Image img;
     out_w = out_h = 0;

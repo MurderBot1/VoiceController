@@ -166,6 +166,9 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
             break;
         }
         return 0;
+    case WM_ENDSESSION:  // signing out or shutting down: finish a running screen recording
+        if (w && assistant_) assistant_->shutdown();
+        return 0;
     case WM_DESTROY: PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(hwnd_, m, w, l);

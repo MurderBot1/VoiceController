@@ -21,7 +21,7 @@ const std::map<std::string, std::wstring>& aliases() {
         {"files", L"explorer.exe"}, {"task manager", L"taskmgr.exe"}, {"command prompt", L"cmd.exe"},
         {"cmd", L"cmd.exe"}, {"terminal", L"wt.exe"}, {"windows terminal", L"wt.exe"}, {"powershell", L"powershell.exe"},
         {"settings", L"ms-settings:"}, {"windows settings", L"ms-settings:"}, {"control panel", L"control.exe"},
-        {"snipping tool", L"snippingtool.exe"}, {"screenshot", L"snippingtool.exe"}, {"edge", L"msedge.exe"},
+        {"edge", L"msedge.exe"},
         {"microsoft edge", L"msedge.exe"}, {"chrome", L"chrome.exe"}, {"google chrome", L"chrome.exe"},
         {"firefox", L"firefox.exe"}, {"word", L"winword.exe"}, {"excel", L"excel.exe"}, {"powerpoint", L"powerpnt.exe"},
         {"outlook", L"outlook.exe"}, {"vs code", L"code"}, {"vscode", L"code"}, {"visual studio code", L"code"},
@@ -98,6 +98,9 @@ void register_app_tools(Registry& r) {
            [](const json& a) -> std::string {
                std::string name = trim(a.value("name", ""));
                if (name.empty()) return "Error: no app name given";
+               // Screenshots and recordings are built in; no capture program is started for them.
+               for (const char* capture : {"screenshot", "screen shot", "screenshot tool", "screen capture", "screen recorder"})
+                   if (to_lower(name) == capture) return "Error: use the screenshot or screen_record tool instead.";
                auto it = aliases().find(to_lower(name));
                if (it != aliases().end() && shell_open(it->second)) return "Opened " + name;
                if (open_from_start_menu(name)) return "Opened " + name;

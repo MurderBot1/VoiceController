@@ -25,6 +25,7 @@ void register_process_tools(Registry&);
 std::string clean_console_output(const std::string& raw);  // strips progress spinners (winget)
 bool is_valid_package_id(const std::string& id);
 bool is_critical_process(const std::string& name);  // Windows processes end_process refuses
+void register_capture_tools(Registry&);  // Windows: screenshot, screen_record
 void register_window_layout_tools(Registry&);  // Windows: move_window and saved window layouts
 void register_app_control_tools(Registry&);  // Windows: any desktop app via UI Automation
 void register_teach_tools(Registry&);        // Windows: start_watching, stop_watching

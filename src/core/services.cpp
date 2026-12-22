@@ -10,6 +10,9 @@
 #include "hw/gpu_detect.h"
 #include "install/provision.h"
 #include "speech/speech_engine.h"
+#ifdef _WIN32
+#include "tools/capture_tools.h"
+#endif
 #include "util.h"
 
 namespace vc::core {
@@ -131,6 +134,9 @@ Services make_default_services() {
     s.save_audio = [](const std::vector<float>& samples, int rate) {
         write_wav16((app_dir() / L"last_clip.wav").wstring(), samples, rate);
     };
+#ifdef _WIN32
+    s.capture = tools::capture::windows_host();
+#endif
     return s;
 }
 

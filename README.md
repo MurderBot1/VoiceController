@@ -117,6 +117,16 @@ one release.
 * Dev builds (`-DVC_VERSION=0.0.0`): `--say "text"` sends text to the running app (Windows and Unix), `--show-hud` and
   `--show-confirm` demonstrate the HUD/confirm dialog (Unix Qt app).
 
+## Screenshots and screen recording (Windows)
+
+- "Screenshot", "screenshot this window", "snip a region and copy it to the clipboard"
+- "Screen record", "record monitor 2 for 30 seconds", "screen record the Chrome window with my mic"
+- "Screen record then do open Notepad and type hello" stops by itself when the actions are done
+- "Stop recording" (or the Stop button), "open the last recording"
+
+Saved in `Videos\VoiceController` and `Pictures\VoiceController`. Recordings include what the PC plays unless you say
+"without sound"; the microphone only when you ask.
+
 ## Plugin tools
 
 Add JSON manifests to `<data dir>/tools/` to give the assistant new `command` or `script` tools without recompiling.
