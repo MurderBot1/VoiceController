@@ -1,6 +1,7 @@
 #pragma once
 #include <deque>
 #include <functional>
+#include <set>
 #include <string>
 
 #include "agent/types.h"
@@ -13,6 +14,7 @@ struct RunContext {
     std::string foreground_process;
     std::string skills_text;  // enabled skills (see skills::prompt_section)
     bool send_images_to_cloud = false;  // Config::send_screenshots_to_cloud; local models get pictures regardless
+    bool select_tools = true;  // Config::select_tools: send only the tool groups the request needs (tools/selector.h)
 };
 
 struct RunHooks {
@@ -39,12 +41,13 @@ class Agent {
 public:
     Agent(int max_steps, const tools::Registry& registry) : max_steps_(max_steps), registry_(registry) {}
     RunResult run(Provider& provider, const std::string& user_text, const RunContext& ctx, const RunHooks& hooks);
-    void clear_memory() { memory_.clear(); }
+    void clear_memory() { memory_.clear(); last_groups_.clear(); }
     void set_max_steps(int n) { max_steps_ = n; }
 
 private:
     struct Exchange { std::string user, assistant; };
     std::deque<Exchange> memory_;
+    std::set<std::string> last_groups_;  // tool groups of the previous turn
     int max_steps_;
     const tools::Registry& registry_;
 };

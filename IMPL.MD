@@ -416,6 +416,9 @@ The settings window now has a left sidebar with **Settings**, **Skills** and **C
 
 **Long runs and stopping:** default 15 tool rounds (max 30; a stored old default of 5 is migrated once). Saying "stop" / "cancel" while a conversation is running cancels all of them; closing a card cancels that one. Tools can poll `tools::cancel_requested()`.
 
+### Per-request tool selection
+`src/tools/selector.*` (portable): only the tool groups a request points at are sent to the model (local keyword match, the previous turn's groups for follow-ups, the active browser window). `open_app`, `open_url`, `web_search`, `window_action`, plugin tools and unknown tools are always sent; more than 8 MCP tools are sent per server by name. The model reaches anything else with `load_tools` (handled in the agent loop; up to two such rounds are free of the step limit). Tiers and confirmations are unchanged. `llm.select_tools: false` in config.json sends everything. A new built-in tool should be added to a group in `selector.cpp` (otherwise it is always sent).
+
 ---
 
 ## 14. Cross-platform release (macOS / Linux + Windows rebinding) — as built

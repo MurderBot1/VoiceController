@@ -511,6 +511,7 @@ struct Assistant::Impl {
         agent::RunContext ctx = s->ctx;
         ctx.skills_text = skills::prompt_section(skills::load()) + memory::prompt_section() + routines::prompt_section();
         ctx.send_images_to_cloud = cfg.send_screenshots_to_cloud;
+        ctx.select_tools = cfg.select_tools;
         s->agent->set_max_steps(cfg.max_tool_steps);
         auto result = s->agent->run(*provider, text, ctx, hooks);
 
