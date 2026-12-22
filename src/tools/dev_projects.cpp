@@ -4,9 +4,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <nlohmann/json.hpp>
-#include <regex>
 
-#include "tools/cancel.h"
 #include "util.h"
 
 namespace vc::dev {
@@ -160,126 +158,6 @@ std::string find_program(const std::string& name, const fs::path& avoid) {
         }
     }
     return {};
-}
-
-std::vector<ConfigEntry> parse_config_list(const std::string& out) {
-    std::vector<ConfigEntry> v;
-    size_t pos = 0;
-    auto next = [&](std::string& field) {
-        size_t z = out.find('\0', pos);
-        if (z == std::string::npos) return false;
-        field = out.substr(pos, z - pos);
-        pos = z + 1;
-        return true;
-    };
-    std::string scope, kv;
-    while (next(scope) && next(kv)) {
-        size_t nl = kv.find('\n');
-        v.push_back({scope, kv.substr(0, nl), nl == std::string::npos ? "" : kv.substr(nl + 1)});
-    }
-    return v;
-}
-
-bool config_key_is_harmless(const std::string& key) {
-    // section[.subsection].name; git lower-cases the section and the name, not the subsection.
-    size_t first = key.find('.'), last = key.rfind('.');
-    if (first == std::string::npos) return false;
-    std::string section = to_lower(key.substr(0, first)), name = to_lower(key.substr(last + 1));
-    bool sub = last != first;
-    auto one_of = [&](std::initializer_list<const char*> l) {
-        return std::any_of(l.begin(), l.end(), [&](const char* s) { return name == s; });
-    };
-    if (section == "core")
-        return !sub && one_of({"repositoryformatversion", "filemode", "bare", "logallrefupdates", "symlinks", "ignorecase",
-                               "precomposeunicode", "autocrlf", "eol", "safecrlf", "longpaths", "quotepath", "untrackedcache",
-                               "sparsecheckout", "sparsecheckoutcone", "splitindex", "commitgraph", "multipackindex",
-                               "protectntfs", "protecthfs", "fscache", "compression", "abbrev", "excludesfile",
-                               "attributesfile", "whitespace", "checkstat", "trustctime",
-                               // always overridden on our command line:
-                               "fsmonitor", "hookspath", "pager", "editor"});
-    if (section == "remote")
-        return one_of({"url", "fetch", "pushurl", "push", "prune", "prunetags", "tagopt", "gh-resolved", "promisor",
-                       "partialclonefilter", "skipfetchall", "followremotehead", "mirror", "pushdefault"});
-    if (section == "branch")
-        return one_of({"remote", "merge", "rebase", "pushremote", "description", "vscode-merge-base", "gh-merge-base",
-                       "github-pr-owner-number", "autosetupmerge", "autosetuprebase", "sort"});
-    if (section == "submodule") return one_of({"url", "active", "branch", "path"});
-    if (section == "credential") return one_of({"username", "provider", "usehttppath"});
-    if (section == "user") return one_of({"name", "email", "signingkey"});
-    if (section == "lfs") return one_of({"repositoryformatversion", "access", "locksverify"});
-    if (section == "merge") return !sub && one_of({"conflictstyle", "ff"});
-    if (section == "status") return !sub && one_of({"showuntrackedfiles", "relativepaths", "short", "branch"});
-    return section == "extensions" || section == "gc" || section == "maintenance" || section == "pull" || section == "push" ||
-           section == "fetch" || section == "color" || section == "advice" || section == "init" || section == "gui" ||
-           section == "include" || section == "includeif";  // included keys are listed (and checked) themselves
-}
-
-std::vector<std::string> risky_config_keys(const std::vector<ConfigEntry>& entries) {
-    std::vector<std::string> out;
-    for (auto& e : entries) {
-        if (e.scope == "system" || e.scope == "global" || e.scope == "command") continue;  // the user's own settings
-        if (!config_key_is_harmless(e.key) && std::find(out.begin(), out.end(), e.key) == out.end()) out.push_back(e.key);
-    }
-    return out;
-}
-
-platform::ProcessResult run_git(const std::string& dir, const std::vector<std::string>& args, int timeout_ms,
-                                size_t max_output) {
-    std::string git = find_program("git", path_of(dir));
-    if (git.empty()) {
-        platform::ProcessResult r;
-        r.error = "git was not found on PATH";
-        return r;
-    }
-#ifdef _WIN32
-    const char* no_hooks = "core.hooksPath=NUL";
-#else
-    const char* no_hooks = "core.hooksPath=/dev/null";
-#endif
-    std::vector<std::string> argv = {git, "--no-pager"};
-    for (const char* c : {no_hooks, "core.fsmonitor=false", "core.quotepath=false", "submodule.recurse=false",
-                          "fetch.recurseSubmodules=false", "protocol.ext.allow=never", "gc.auto=0", "maintenance.auto=false",
-                          "safe.bareRepository=explicit", "log.showSignature=false"}) {
-        argv.push_back("-c");
-        argv.push_back(c);
-    }
-    argv.insert(argv.end(), args.begin(), args.end());
-    platform::ProcessOptions o;
-    o.working_dir = dir;
-    o.timeout_ms = timeout_ms;
-    o.max_output = max_output;
-    o.cancel = tools::t_cancel;
-    o.env = {{"GIT_TERMINAL_PROMPT", "0"},
-             {"GCM_INTERACTIVE", "never"},
-             {"SSH_ASKPASS_REQUIRE", "never"},
-             {"GIT_OPTIONAL_LOCKS", "0"},  // status must not rewrite the index
-             {"GIT_ALLOW_PROTOCOL", "https:http:ssh:git:file"}};  // no remote helper programs
-    return platform::run_process(argv, o);
-}
-
-bool inspect_repo(const std::string& dir, std::vector<ConfigEntry>& config, std::vector<std::string>& risky, std::string& error) {
-    auto r = run_git(dir, {"rev-parse", "--is-inside-work-tree"});
-    if (!r.started) { error = r.error; return false; }
-    if (r.exit_code != 0 || trim(r.output) != "true") {
-        error = "That folder is not a git repository (" + trim(r.output) + ")";
-        return false;
-    }
-    r = run_git(dir, {"config", "--list", "--show-scope", "-z", "--includes"}, 30000, 1 << 20);
-    if (!r.started || r.exit_code != 0 || r.output.size() >= (1 << 20)) {
-        error = "Could not read the repository's git configuration, so no git command was run.";
-        return false;
-    }
-    config = parse_config_list(r.output);
-    risky = risky_config_keys(config);
-    return true;
-}
-
-std::string github_slug(const std::string& url) {
-    static const std::regex re(
-        "^(?:https://(?:[^/@]*@)?github\\.com/|git@github\\.com:|ssh://git@github\\.com(?::[0-9]+)?/)"
-        "([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+?)(?:\\.git)?/?$");
-    std::smatch m;
-    return std::regex_match(url, m, re) ? m[1].str() : std::string();
 }
 
 }  // namespace vc::dev

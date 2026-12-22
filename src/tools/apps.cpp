@@ -1,13 +1,18 @@
 // Apps & windows: open_app, list_windows, focus_window, window_action, close_app
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <map>
+#include <thread>
 
 #include "tools/builtin.h"
 #include "tools/win_util.h"
 #include "util.h"
+
+using Microsoft::WRL::ComPtr;
 
 namespace vc::tools {
 namespace fs = std::filesystem;
@@ -60,16 +65,40 @@ bool open_from_start_menu(const std::string& name) {
     return !best.empty() && shell_open(best.wstring());
 }
 
-// Store/UWP apps: look up the AppUserModelID with Get-StartApps.
+// Store/UWP apps: the shell's Apps folder lists every one with its display name and AppUserModelID.
+std::wstring store_app_id(const std::string& name) {
+    const std::string q = to_lower(name);
+    std::wstring best;
+    size_t best_len = SIZE_MAX;
+    std::thread([&] {  // the shell wants a single-threaded apartment
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return;
+        {
+            ComPtr<IShellItem> folder;
+            ComPtr<IEnumShellItems> items;
+            if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_AppsFolder, KF_FLAG_DEFAULT, nullptr, IID_PPV_ARGS(&folder))) &&
+                SUCCEEDED(folder->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&items)))) {
+                ComPtr<IShellItem> item;
+                while (items->Next(1, item.ReleaseAndGetAddressOf(), nullptr) == S_OK) {
+                    PWSTR shown = nullptr, id = nullptr;
+                    if (FAILED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &shown))) continue;
+                    const std::string n = to_lower(narrow(shown));
+                    CoTaskMemFree(shown);
+                    if (n.find(q) == std::string::npos || n.size() >= best_len || n.find("uninstall") != std::string::npos) continue;
+                    if (FAILED(item->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &id))) continue;
+                    best = id;
+                    best_len = n.size();
+                    CoTaskMemFree(id);
+                }
+            }
+        }
+        CoUninitialize();
+    }).join();
+    return best;
+}
+
 bool open_store_app(const std::string& name) {
-    std::string esc;
-    for (char c : name) { if (c == '\'') esc += "''"; else esc += c; }
-    std::wstring cmd = L"powershell.exe -NoProfile -NonInteractive -Command \"(Get-StartApps | Where-Object { $_.Name -like '*" +
-                       widen(esc) + L"*' } | Sort-Object { $_.Name.Length } | Select-Object -First 1).AppID\"";
-    auto r = run_process_capture(cmd, 8000, 300);
-    std::string id = trim(r.output);
-    if (id.empty() || id.find(' ') != std::string::npos) return false;
-    return shell_open(L"explorer.exe", L"shell:AppsFolder\\" + widen(id));
+    const std::wstring id = store_app_id(name);
+    return !id.empty() && shell_open(L"shell:AppsFolder\\" + id);
 }
 
 std::vector<HWND> matching_windows(const std::string& query) {

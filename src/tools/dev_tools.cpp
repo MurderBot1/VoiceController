@@ -3,10 +3,13 @@
 #include <cstdlib>
 #include <nlohmann/json.hpp>
 
+#include "app/secrets.h"
 #include "platform/detached.h"
 #include "platform/process.h"
 #include "tools/builtin.h"
 #include "tools/cancel.h"
+#include "tools/dev_git.h"
+#include "tools/dev_github.h"
 #include "tools/dev_projects.h"
 #include "util.h"
 
@@ -47,26 +50,11 @@ bool project_of(const json& a, dev::Project& out, std::string& error) {
     return true;
 }
 
-std::string git_text(const platform::ProcessResult& r) {
-    if (!r.started) return "Error: " + r.error;
-    if (r.timed_out) return "Error: git timed out.";
-    std::string out = trim(r.output);
-    if (r.exit_code != 0) return "Error: git failed (exit " + std::to_string(r.exit_code) + ").\n" + kData + out;
-    return out.empty() ? "(no output)" : kData + out;
-}
+const char* kGitHubSecret = "github";  // the token saved in Settings
 
-// "" when it is safe to run git commands that read or change the working tree; else the refusal.
-std::string repo_refusal(const std::string& dir, std::vector<dev::ConfigEntry>* config = nullptr) {
-    std::vector<dev::ConfigEntry> c;
-    std::vector<std::string> risky;
-    std::string error;
-    if (!dev::inspect_repo(dir, c, risky, error)) return "Error: " + error;
-    if (config) *config = c;
-    if (risky.empty()) return {};
-    std::string keys;
-    for (size_t i = 0; i < risky.size() && i < 8; ++i) keys += (i ? ", " : "") + risky[i];
-    return "Error: not run. This repository's own git configuration has settings that could run programs, or that I do not "
-           "recognise: " + keys + ". Check .git/config and use a terminal if you trust it.";
+std::string git_text(const dev::GitResult& r) {
+    if (!r.ok) return "Error: " + r.text;
+    return r.text.empty() ? "(no output)" : kData + r.text;
 }
 
 std::string join_command(const std::vector<std::string>& argv) {
@@ -192,72 +180,36 @@ std::string run_git_status(const json& a) {
     dev::Project p;
     std::string error;
     if (!project_of(a, p, error)) return error;
-    if (auto no = repo_refusal(p.path); !no.empty()) return no;
-    return git_text(dev::run_git(p.path, {"status", "--short", "--branch", "--ignore-submodules=all"}));
+    return git_text(dev::git_status(p.path));
 }
 
 std::string run_git_log(const json& a) {
     dev::Project p;
     std::string error;
     if (!project_of(a, p, error)) return error;
-    if (auto no = repo_refusal(p.path); !no.empty()) return no;
     int n = 10;
     if (a.contains("count") && a["count"].is_number_integer()) n = std::clamp(a["count"].get<int>(), 1, 50);
-    return git_text(dev::run_git(p.path, {"log", "-n", std::to_string(n), "--no-show-signature", "--date=relative",
-                                          "--pretty=format:%h %ad, %an: %s"}));
+    return git_text(dev::git_log(p.path, n));
 }
 
 std::string run_git_pull(const json& a) {
     dev::Project p;
     std::string error;
     if (!project_of(a, p, error)) return error;
-    if (auto no = repo_refusal(p.path); !no.empty()) return no;  // checked again here, after the user's approval
-    return git_text(dev::run_git(p.path, {"pull", "--ff-only", "--no-rebase", "--no-recurse-submodules"}, 120000));
+    return git_text(dev::git_pull(p.path, secrets::get_key(kGitHubSecret), t_cancel));
 }
 
 std::string run_ci(const json& a) {
     dev::Project p;
     std::string error;
     if (!project_of(a, p, error)) return error;
-    std::vector<dev::ConfigEntry> config;
-    std::vector<std::string> risky;
-    if (!dev::inspect_repo(p.path, config, risky, error)) return "Error: " + error;
-    std::string branch;
-    auto r = dev::run_git(p.path, {"symbolic-ref", "--quiet", "--short", "HEAD"});
-    if (r.started && r.exit_code == 0) branch = trim(r.output);
-    std::string remote = "origin", slug;
-    for (auto& e : config)
-        if (e.key == "branch." + branch + ".remote") remote = e.value;
-    for (auto& e : config)
-        if (e.key == "remote." + remote + ".url") slug = dev::github_slug(e.value);
-    if (slug.empty()) return "CI status is only available for projects with a github.com remote.";
-    std::string gh = dev::find_program("gh", path_of(p.path));
-    if (gh.empty()) return "CI status needs the GitHub CLI (gh), which is not installed or not on PATH.";
-    // gh is told which repository to ask about and runs outside the project, so nothing in the folder affects it.
-    std::vector<std::string> argv = {gh, "run", "list", "-R", "github.com/" + slug, "-L", "6", "--json",
-                                     "workflowName,displayTitle,headBranch,status,conclusion,createdAt"};
-    if (!branch.empty()) argv.push_back("--branch=" + branch);
-    platform::ProcessOptions o;
-    o.working_dir = utf8_of(app_dir());
-    o.timeout_ms = 30000;
-    o.max_output = 20000;
-    o.cancel = t_cancel;
-    o.env = {{"GH_PROMPT_DISABLED", "1"}, {"GH_NO_UPDATE_NOTIFIER", "1"}, {"NO_COLOR", "1"}};
-    r = platform::run_process(argv, o);
-    if (!r.started) return "Error: " + r.error;
-    if (r.exit_code != 0) return "Error: gh failed: " + trim(r.output).substr(0, 500);
-    json runs = json::parse(r.output, nullptr, false);
-    if (!runs.is_array()) return "Error: unexpected answer from gh.";
-    if (runs.empty()) return "No CI runs found for " + slug + (branch.empty() ? "." : " on branch " + branch + ".");
-    std::string out = "CI runs for " + slug + (branch.empty() ? "" : " on " + branch) + ", newest first.\n" + kData;
-    auto s = [](const json& o2, const char* k) {
-        return o2.is_object() && o2.contains(k) && o2[k].is_string() ? o2[k].get<std::string>() : std::string();
-    };
-    for (auto& e : runs) {
-        std::string state = s(e, "conclusion").empty() ? s(e, "status") : s(e, "conclusion");
-        out += state + ": " + s(e, "workflowName") + " - " + s(e, "displayTitle") + " (" + s(e, "createdAt") + ")\n";
-    }
-    return out;
+    dev::RepoInfo repo;
+    if (!dev::git_repo_info(p.path, repo, error)) return "Error: " + error;
+    if (repo.github_slug.empty()) return "CI status is only available for projects with a github.com remote.";
+    const std::string token = secrets::get_key(kGitHubSecret);
+    HttpRequest req = dev::ci_request(repo.github_slug, repo.branch, token);
+    req.cancel = t_cancel;
+    return dev::format_ci_runs(http_request(req), repo.github_slug, repo.branch, !token.empty(), kData);
 }
 
 std::string describe_task(const json& a) {
@@ -359,7 +311,7 @@ void register_dev_tools(Registry& r) {
             if (!project_of(a, p, error)) return error;
             return "git pull (fast-forward only, no hooks) in " + p.path;
         });
-    add("ci_status", "Latest GitHub Actions results for a registered project's current branch (needs the gh CLI).",
+    add("ci_status", "Latest GitHub Actions results for a registered project's current branch (from GitHub; private repositories need the token saved in Settings).",
         schema_object({{"project", project}}, {"project"}), Tier::Safe, run_ci);
     add("run_project_command", "Run a registered project's configured build or test command and report the result.",
         schema_object({{"project", project}, {"kind", prop_enum("Which command", {"build", "test"})}}, {"project", "kind"}),

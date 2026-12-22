@@ -43,6 +43,7 @@ enum : int {
     ID_BIND_ADD = 150, ID_BIND_RESET, ID_CHIP0 = 152,  // ID_CHIP0 + index (0..2)
     ID_DICT_SET = 156, ID_DICT_CLEAR,
     ID_SAVE = 160,
+    ID_GHTOKEN = 162,
     ID_SK_NEW = 200, ID_SK_NAME, ID_SK_DESC, ID_SK_INSTR, ID_SK_SAVE, ID_SK_DELETE,
     ID_CV_TEXT = 210, ID_CV_CLEAR,
     ID_NAV_MEMORY = 220, ID_MEM_FACTS, ID_MEM_SAVE, ID_MEM_ROUTINES,
@@ -486,6 +487,10 @@ void Window::build_general(int LX, int RX, int CW, int PAD) {
               L"the screen.",
               RX + PAD, py + 42, IW, 34, Style::Small, true);
     add_toggle(ID_SCREENSHOTS, L"Send screenshot images to cloud AI", cfg_.send_screenshots_to_cloud, RX + PAD, py + 76, IW);
+    // For private repositories (git_pull, ci_status). Kept in Credential Manager, never in config.json or logs.
+    add_edit(ID_GHTOKEN, "", RX + PAD + 90, py + 13, IW - 90, 28, true);
+    const wchar_t* gh_cue = secrets::has_key("github") ? L"GitHub token saved ('remove' deletes it)" : L"GitHub token (private repos, optional)";
+    SendDlgItemMessageW(hwnd_, ID_GHTOKEN, EM_SETCUEBANNER, FALSE, (LPARAM)gh_cue);
 }
 
 void Window::build_skills(int LX, int RX, int CW, int PAD) {
@@ -1136,6 +1141,7 @@ void Window::do_save() {
     if (c.model.empty()) c.model = Config::default_model(c.provider);
     std::string key = text_of(ID_APIKEY);
     if (!key.empty()) secrets::set_key(c.provider, key);
+    if (std::string gh = text_of(ID_GHTOKEN); !gh.empty()) secrets::set_key("github", to_lower(gh) == "remove" ? "" : gh);
     c.ptt_bindings = platform::Binding::list_to_string(bindings_);
     if (c.ptt_bindings.empty()) c.ptt_bindings = "mouse:x1";
     c.dictation_bindings = platform::Binding::list_to_string(dictation_);

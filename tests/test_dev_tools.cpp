@@ -7,6 +7,8 @@
 #include "platform/process.h"
 #include "test.h"
 #include "tools/builtin.h"
+#include "tools/dev_git.h"
+#include "tools/dev_github.h"
 #include "tools/dev_projects.h"
 #include "util.h"
 
@@ -68,24 +70,6 @@ TEST(dev_split_command) {
     CHECK(!dev::split_command("   ", a, e));
 }
 
-TEST(dev_risky_git_config) {
-    for (const char* k : {"core.repositoryformatversion", "core.fsmonitor", "core.hookspath", "remote.origin.url",
-                          "branch.feature/a.b.merge", "submodule.lib.url", "user.email", "credential.https://github.com.username"})
-        CHECK(dev::config_key_is_harmless(k));
-    for (const char* k : {"filter.x.clean", "filter.x.process", "hook.x.command", "credential.helper", "core.sshcommand",
-                          "core.gitproxy", "core.worktree", "core.alternaterefscommand", "remote.origin.uploadpack",
-                          "remote.origin.vcs", "gpg.program", "merge.x.driver", "diff.x.textconv", "url.ext::x.insteadof",
-                          "submodule.lib.update", "branch.main.mergeoptions", "lfs.customtransfer.x.path", "nonsense"})
-        CHECK(!dev::config_key_is_harmless(k));
-    std::string out;
-    for (const char* f : {"global", "filter.lfs.clean\ngit-lfs clean", "local", "core.bare\nfalse", "worktree", "filter.e.clean\nx"}) {
-        out += f;
-        out += '\0';
-    }
-    auto risky = dev::risky_config_keys(dev::parse_config_list(out));
-    CHECK(risky.size() == 1 && risky[0] == "filter.e.clean");
-}
-
 TEST(dev_github_slug) {
     CHECK(dev::github_slug("https://github.com/o/r.git") == "o/r");
     CHECK(dev::github_slug("git@github.com:o/r.name") == "o/r.name");
@@ -93,6 +77,46 @@ TEST(dev_github_slug) {
     CHECK(dev::github_slug("https://evil.example/github.com/o/r").empty());
     CHECK(dev::github_slug("https://github.com.evil.example/o/r").empty());
     CHECK(dev::github_slug("ext::sh -c x").empty());
+}
+
+TEST(dev_token_only_goes_to_github) {
+    CHECK(dev::token_allowed_for("https://github.com/o/r.git"));
+    CHECK(dev::token_allowed_for("https://user@github.com/o/r"));
+    for (const char* url : {"http://github.com/o/r", "https://github.com.evil.example/o/r", "https://evil.example/github.com/",
+                            "https://github.com@evil.example/o/r", "https://evil.example?@github.com/o",
+                            "https://evil.example\\@github.com/o", "git@github.com:o/r", "file:///c/repo"})
+        CHECK(!dev::token_allowed_for(url));
+    CHECK(dev::redact_urls("failed for https://me:secret@github.com/o/r") == "failed for https://github.com/o/r");
+    CHECK(dev::relative_age(5) == "5 seconds ago" && dev::relative_age(3600 * 2) == "2 hours ago");
+    CHECK(dev::relative_age(86400 * 3) == "3 days ago" && dev::relative_age(86400 * 400) == "1 year ago");
+}
+
+TEST(dev_ci_request_and_answer) {
+    HttpRequest q = dev::ci_request("o/r", "feature/a&b", "tok");
+    CHECK(q.url == "https://api.github.com/repos/o/r/actions/runs?per_page=6&branch=feature%2Fa%26b");
+    auto auth = [](const HttpRequest& r) {
+        for (auto& h : r.headers)
+            if (h.first == "Authorization") return h.second;
+        return std::string();
+    };
+    CHECK(auth(q) == "Bearer tok");
+    CHECK(auth(dev::ci_request("o/r", "", "")).empty());
+    CHECK(auth(dev::ci_request("o/r", "", "a\r\nX-Evil: 1")).empty());
+    HttpResponse res;
+    res.status = 200;
+    res.body = R"({"workflow_runs":[{"name":"CI","display_title":"fix","status":"in_progress","conclusion":null,"created_at":"t1"},
+                                   {"name":"CI","display_title":"old","status":"completed","conclusion":"failure","created_at":"t0"}]})";
+    std::string out = dev::format_ci_runs(res, "o/r", "main", false, "DATA\n");
+    CHECK(has(out, "o/r on main") && has(out, "DATA\nin_progress: CI - fix (t1)") && has(out, "failure: CI - old"));
+    res.body = R"({"workflow_runs":[]})";
+    CHECK(has(dev::format_ci_runs(res, "o/r", "", false, ""), "No CI runs"));
+    res.body = "<html>";
+    CHECK(has(dev::format_ci_runs(res, "o/r", "", false, ""), "Error"));
+    res.status = 404;
+    CHECK(has(dev::format_ci_runs(res, "o/r", "", false, ""), "save a GitHub token"));
+    res.status = 0;
+    res.error = "offline";
+    CHECK(has(dev::format_ci_runs(res, "o/r", "", false, ""), "offline"));
 }
 
 TEST(dev_projects_and_commands) {
@@ -146,7 +170,7 @@ TEST(dev_git_tools_run_nothing_from_the_repository) {
     fs::remove(s.root / "ran");
     write_text_file(repo / "new file.txt", "x");
     std::string out = s.call("git_status", {{"project", "r"}});
-    CHECK(has(out, "## main") && has(out, "new file.txt"));
+    CHECK(has(out, "## main...origin/main") && has(out, "?? new file.txt"));
     CHECK(has(s.call("git_log", {{"project", "r"}}), "first commit"));
     out = s.call("git_pull", {{"project", "r"}});
     CHECK(!has(out, "Error"));
@@ -154,11 +178,39 @@ TEST(dev_git_tools_run_nothing_from_the_repository) {
     CHECK(has(s.call("git_log", {{"project", "r"}, {"count", 1}}), "second commit"));
     CHECK(!fs::exists(s.root / "ran"));
 
-    // A clean filter defined by the repository would run during status: the tools refuse instead.
+    CHECK(has(s.call("git_pull", {{"project", "r"}}), "Already up to date"));
+
+    // A filter defined by the repository would run during a real git status: nothing here runs it.
     CHECK(git(repo, {"config", "filter.evil.clean", "echo x >> \"" + marker + "\""}));
+    CHECK(git(repo, {"config", "filter.evil.smudge", "echo x >> \"" + marker + "\""}));
     write_text_file(repo / ".gitattributes", "*.txt filter=evil\n");
     write_text_file(repo / "a.txt", "changed\n");
-    for (const char* t : {"git_status", "git_log", "git_pull"}) CHECK(has(s.call(t, {{"project", "r"}}), "filter.evil.clean"));
+    CHECK(has(s.call("git_status", {{"project", "r"}}), " M a.txt"));
+    CHECK(has(s.call("git_log", {{"project", "r"}}), "second commit"));
+
+    // Local changes are never overwritten.
+    write_text_file(up / "a.txt", "upstream\n");
+    CHECK(git(up, {"commit", "-qam", "third commit"}));
+    std::string text;
+    out = s.call("git_pull", {{"project", "r"}});  // the filter is needed for a.txt
+    CHECK(has(out, "Error") && has(out, "filter"));
+    fs::remove(repo / ".gitattributes");
+    out = s.call("git_pull", {{"project", "r"}});
+    CHECK(has(out, "local changes") && has(out, "a.txt"));
+    CHECK(read_text_file(repo / "a.txt", text) && text == "changed\n");
+    CHECK(has(s.call("git_log", {{"project", "r"}, {"count", 1}}), "second commit"));
+
+    // Both sides have new commits.
+    write_text_file(repo / "a.txt", "one\n");
+    write_text_file(repo / "c.txt", "mine\n");
+    CHECK(git(repo, {"-c", "core.fsmonitor=false", "add", "c.txt"}) && git(repo, {"-c", "core.fsmonitor=false", "commit", "-qm", "local"}));
+    fs::remove(s.root / "ran");  // the real git used to set this up ran the hooks
+    CHECK(has(s.call("git_pull", {{"project", "r"}}), "fast-forward"));
+    CHECK(has(s.call("git_status", {{"project", "r"}}), "ahead 1, behind 1"));
+
+    // A working folder moved elsewhere by the repository's settings is refused.
+    CHECK(git(repo, {"config", "core.worktree", utf8(s.root / "upstream")}));
+    for (const char* t : {"git_status", "git_log", "git_pull"}) CHECK(has(s.call(t, {{"project", "r"}}), "another folder"));
     CHECK(!fs::exists(s.root / "ran"));
 }
 

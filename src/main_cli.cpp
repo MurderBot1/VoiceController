@@ -57,6 +57,7 @@ int usage() {
         "  --version                       print the version\n"
         "  --detect                        OS, architecture, CPU count and RAM\n"
         "  --config-path                   path of config.json (data dir: " + app_dir().string() + ")\n"
+        "  --set-github-token              save the GitHub token read from stdin (empty removes it)\n"
         "  --tool list                     list the built-in tools of this platform\n"
         "  --tool <name> [json-args]       run one tool\n"
         "  --ask \"<text>\" [--yes]          run the agent against the configured provider\n"
@@ -145,6 +146,14 @@ int main(int argc, char** argv) {
     if (a == "--detect") return cmd_detect();
     if (a == "--config-path") { out((app_dir() / "config.json").string()); return 0; }
     if (a == "--tool") return cmd_tool(args);
+    if (a == "--set-github-token") {  // from stdin, so the token is never on a command line
+        std::string token;
+        std::getline(std::cin, token);
+        token = trim(token);
+        if (!secrets::set_key("github", token)) { out("could not save the token"); return 1; }
+        out(token.empty() ? "GitHub token removed" : "GitHub token saved");
+        return 0;
+    }
     if (a == "--ask") return cmd_ask(args);
     return usage();
 }
