@@ -416,6 +416,9 @@ The settings window now has a left sidebar with **Settings**, **Skills** and **C
 
 **Long runs and stopping:** default 15 tool rounds (max 30; a stored old default of 5 is migrated once). Saying "stop" / "cancel" while a conversation is running cancels all of them; closing a card cancels that one. Tools can poll `tools::cancel_requested()`.
 
+### Developer tools (all OSes)
+`src/tools/dev_tools.cpp` + `dev_projects.*`: registered project folders (`<app data>/dev_projects.json`), `open_project`, `git_status` / `git_log` / `git_pull` (confirm), `ci_status` (gh CLI), `run_project_command` (configured build/test argv, confirm, no shell). Git runs with hooks, fsmonitor, submodule recursion and remote helpers off, and is refused when the repository's own config has any key not on an allowlist (filters, credential helpers, `core.sshCommand`, ...), because those run programs. `gh` is run outside the project with `-R owner/repo`. git and gh are looked up on PATH, never inside the project.
+
 ---
 
 ## 14. Cross-platform release (macOS / Linux + Windows rebinding) — as built

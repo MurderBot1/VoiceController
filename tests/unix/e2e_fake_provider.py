@@ -31,7 +31,9 @@ PORTABLE_TOOLS = [
 ]
 # Tools registered by the CLI on Windows (portable_tools.cpp is a no-op there; the Windows app has its own set).
 SKILL_TOOLS = ["create_skill", "create_tool", "delete_tool", "remember", "list_memories", "forget",
-               "save_routine", "list_routines", "run_routine", "delete_routine"]
+               "save_routine", "list_routines", "run_routine", "delete_routine",
+               "register_project", "list_projects", "remove_project", "set_project_command", "open_project", "git_status",
+               "git_log", "git_pull", "ci_status", "run_project_command"]
 
 
 def fail(msg):
