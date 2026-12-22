@@ -30,7 +30,8 @@ PORTABLE_TOOLS = [
     "search_files", "read_file", "write_note", "run_shell", "create_skill",
 ]
 # Tools registered by the CLI on Windows (portable_tools.cpp is a no-op there; the Windows app has its own set).
-SKILL_TOOLS = ["create_skill", "create_tool", "delete_tool"]
+SKILL_TOOLS = ["create_skill", "create_tool", "delete_tool", "remember", "list_memories", "forget",
+               "save_routine", "list_routines", "run_routine", "delete_routine"]
 
 
 def fail(msg):
