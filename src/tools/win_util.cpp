@@ -67,13 +67,25 @@ WindowInfo find_window(const std::string& query) {
 
 void force_foreground(HWND h) {
     if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
-    // A synthetic Alt press lets SetForegroundWindow succeed from a background process.
-    INPUT in[2] = {};
-    in[0].type = INPUT_KEYBOARD; in[0].ki.wVk = VK_MENU;
-    in[1] = in[0]; in[1].ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(1, &in[0], sizeof(INPUT));
-    SetForegroundWindow(h);
-    SendInput(1, &in[1], sizeof(INPUT));
+    // A lone Alt press and release puts a window with a menu bar into menu mode, where typed letters run menu
+    // commands instead of reaching the focused control. So: send no keys unless needed, and never a bare Alt.
+    if (GetForegroundWindow() != h) SetForegroundWindow(h);
+    if (GetForegroundWindow() != h) {
+        auto key = [](WORD vk, DWORD flags) {
+            INPUT in{};
+            in.type = INPUT_KEYBOARD;
+            in.ki.wVk = vk;
+            in.ki.dwFlags = flags;
+            SendInput(1, &in, sizeof(INPUT));
+        };
+        // A synthetic Alt press lets SetForegroundWindow succeed from a background process. The unassigned key
+        // pressed before Alt is released keeps that from counting as an Alt tap in whichever window gets it.
+        key(VK_MENU, 0);
+        SetForegroundWindow(h);
+        key(0xE8, 0);
+        key(0xE8, KEYEVENTF_KEYUP);
+        key(VK_MENU, KEYEVENTF_KEYUP);
+    }
     BringWindowToTop(h);
 }
 
