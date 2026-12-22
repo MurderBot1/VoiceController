@@ -414,6 +414,8 @@ The settings window now has a left sidebar with **Settings**, **Skills** and **C
 ### Desktop app control (Windows UI Automation)
 `src/tools/app_control.cpp` (helpers shared with the browser tools in `src/tools/uia_common.*`, decisions in `app_logic.h`): `app_snapshot`, `app_click` (click/double/right, by number, name or x,y), `app_drag`, `app_type`, `app_get_text`, `wait_for_window`. Actions are refused unless the snapshotted window is still in front, and always for elevated windows, VoiceController's own windows and password fields. `app_click`/`app_drag`/`app_type` are confirm tier with auto-approval for harmless targets; delete/send/install-style controls (English labels), a dialog's Yes/OK about such things, unnamed coordinate targets, Enter outside search boxes, typing into terminals and replacing large text ask first.
 
+**Bringing a window forward:** `force_foreground` sends no keys when the window is already in front (or comes forward without them), and never a bare Alt press and release: that opens menu mode in apps with a menu bar, and text typed next goes to the menu instead of the text box.
+
 **Long runs and stopping:** default 15 tool rounds (max 30; a stored old default of 5 is migrated once). Saying "stop" / "cancel" while a conversation is running cancels all of them; closing a card cancels that one. Tools can poll `tools::cancel_requested()`.
 
 ---

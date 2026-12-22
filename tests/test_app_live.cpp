@@ -1,10 +1,13 @@
 // Live UI Automation check, skipped unless VC_LIVE_UI_TEST=<title of a scratch window> (see tests/live/scratch_window.ps1).
+#include <windows.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 
 #include "test.h"
 #include "tools/builtin.h"
+#include "util.h"
 
 using namespace vc;
 
@@ -13,7 +16,21 @@ TEST(app_control_live) {
     if (!title) return;
     tools::Registry r;
     tools::register_builtin_tools(r);
+    // The PC may be in use: once another window takes the focus, make no further calls (app_snapshot and
+    // app_get_text without `window` would read it, and print what they read).
+    bool lost = false;
+    auto ours_in_front = [&] {
+        wchar_t text[256] = {};
+        GetWindowTextW(GetForegroundWindow(), text, 256);
+        return narrow(text) == title;
+    };
     auto call = [&](const char* tool, const nlohmann::json& args) {
+        bool brings_front = std::string(tool) == "wait_for_window" || args.contains("window");
+        if (!brings_front && (lost || !ours_in_front())) {
+            if (!lost) std::printf("  [stopped] the scratch window is no longer in front; rerun with the PC idle\n");
+            lost = true;
+            return std::string("skipped");
+        }
         const tools::Tool* t = r.find(tool);
         bool approved = !t->auto_approve || t->auto_approve(args);
         if (!approved) std::printf("  [would ask] %s\n", t->describe(args).c_str());
