@@ -13,6 +13,9 @@
 #include <vector>
 
 #include "agent/history.h"
+#include "agent/memory.h"
+#include "agent/routine_scheduler.h"
+#include "agent/routines.h"
 #include "agent/runner.h"
 #include "agent/skills.h"
 #include "core/frontend_ext.h"
@@ -103,6 +106,7 @@ struct Assistant::Impl {
         }
 
         start_hotkeys();
+        start_routine_triggers();
 
         bool components = provision && provision->pack_installed(Backend::Cpu) && provision->stt_installed() &&
                           provision->tts_installed();
@@ -137,11 +141,19 @@ struct Assistant::Impl {
         shut_down = true;
         quitting = true;
         if (hotkeys) hotkeys->stop();
+        scheduler.reset();
         if (audio_sink) audio_sink->stop();
         if (audio_source && audio_source->recording()) audio_source->stop();
         if (init_thread.joinable()) init_thread.join();
         for (auto& [id, s] : sessions) s->cancel = true;
         for (int i = 0; i < 100 && workers > 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+
+    void start_routine_triggers() {
+        if (scheduler) return;
+        scheduler = std::make_unique<routines::Scheduler>(registry, [this](const std::string& name, const std::string& report) {
+            ui.post([this, name, report] { ui.toast(CardKind::Info, "Ran routine " + name, report, 6); });
+        });
     }
 
     void apply_config() {
@@ -400,7 +412,7 @@ struct Assistant::Impl {
         hooks.confirm = [this, id](const std::string& what) { return confirm_action(id, what); };
 
         agent::RunContext ctx = s->ctx;
-        ctx.skills_text = skills::prompt_section(skills::load());
+        ctx.skills_text = skills::prompt_section(skills::load()) + memory::prompt_section() + routines::prompt_section();
         s->agent->set_max_steps(cfg.max_tool_steps);
         auto result = s->agent->run(*provider, text, ctx, hooks);
 
@@ -629,6 +641,7 @@ struct Assistant::Impl {
     bool shut_down = false;
 
     tools::Registry registry;
+    std::unique_ptr<routines::Scheduler> scheduler;  // after registry: destroyed first
     HardwareInfo hardware;
 
     std::thread init_thread;

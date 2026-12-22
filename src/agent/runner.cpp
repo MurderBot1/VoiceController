@@ -2,6 +2,7 @@
 
 #include <ctime>
 
+#include "tools/invoke.h"
 #include "util.h"
 
 #if defined(_WIN32)
@@ -56,6 +57,9 @@ RunResult Agent::run(Provider& provider, const std::string& user_text, const Run
     }
     msgs.push_back({Message::Role::User, user_text});
 
+    // What tools (and routine steps) may use from this conversation.
+    tools::ScopedCall scope({user_text, hooks.confirm, hooks.on_tool, hooks.cancel});
+
     auto specs = registry_.specs();
     std::string final_text;
     bool finished = false;
@@ -85,27 +89,8 @@ RunResult Agent::run(Provider& provider, const std::string& user_text, const Run
             tm.role = Message::Role::Tool;
             tm.tool_call_id = call.id;
             tm.tool_name = call.name;
-            const tools::Tool* tool = registry_.find(call.name);
             std::string summary = tools::summarize_call(call.name, call.args);
-            if (!tool) {
-                tm.content = "Error: unknown tool '" + call.name + "'";
-            } else {
-                bool allowed = true;
-                if (tool->tier == tools::Tier::Confirm && !(tool->auto_approve && tool->auto_approve(call.args))) {
-                    std::string what = tool->describe ? tool->describe(call.args) : summary;
-                    allowed = hooks.confirm ? hooks.confirm(what) : false;
-                }
-                if (!allowed) {
-                    tm.content = "The user declined this action. Do not retry it.";
-                } else {
-                    if (hooks.on_tool) hooks.on_tool(call.name, summary);
-                    try {
-                        tm.content = tool->run(call.args);
-                    } catch (const std::exception& e) {
-                        tm.content = std::string("Error: ") + e.what();
-                    }
-                }
-            }
+            tm.content = tools::invoke(registry_, call.name, call.args).result;
             log("tool %s -> %s", summary.c_str(), truncate(tm.content, 200).c_str());
             if (hooks.on_tool_result) hooks.on_tool_result(summary, tm.content);
             tm.content = truncate(tm.content, 4000);

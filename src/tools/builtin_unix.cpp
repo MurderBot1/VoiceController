@@ -25,6 +25,8 @@ void register_portable_builtin_tools(Registry& r) {
     register_full_unix_tools(r);
     register_skill_tools(r);
     register_create_tool(r);
+    register_memory_tools(r);
+    register_routine_tools(r);
 }
 
 void register_builtin_tools(Registry& r) { register_portable_builtin_tools(r); }

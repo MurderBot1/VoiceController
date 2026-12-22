@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "agent/memory.h"
+#include "agent/routines.h"
 #include "agent/runner.h"
 #include "agent/types.h"
 #include "app/config.h"
@@ -113,7 +115,7 @@ int cmd_ask(const std::vector<std::string>& args) {
         return yes;
     };
     auto t0 = std::chrono::steady_clock::now();
-    auto r = ag.run(*provider, text, {}, hooks);
+    auto r = ag.run(*provider, text, {"", "", memory::prompt_section() + routines::prompt_section()}, hooks);
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     out(r.ok ? "answer (" + std::to_string(ms) + " ms): " + r.answer : "ERROR: " + r.error);
     return r.ok ? 0 : 5;

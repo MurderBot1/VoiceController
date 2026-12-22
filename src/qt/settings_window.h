@@ -28,6 +28,7 @@ namespace vc::qt {
 class GeneralPage;
 class SkillsPage;
 class ConversationsPage;
+class MemoryPage;
 
 struct SettingsContext {
     Config* config = nullptr;             // live Config owned by the front end and shared with Assistant
@@ -83,11 +84,12 @@ private:
     QLabel* hint_ = nullptr;
     QPushButton* save_btn_ = nullptr;
     QPushButton* cancel_btn_ = nullptr;
-    QPushButton* nav_[3] = {nullptr, nullptr, nullptr};
+    QPushButton* nav_[4] = {nullptr, nullptr, nullptr, nullptr};
     QPushButton* theme_btns_[3] = {nullptr, nullptr, nullptr};
     GeneralPage* general_ = nullptr;
     SkillsPage* skills_ = nullptr;
     ConversationsPage* conversations_ = nullptr;
+    MemoryPage* memory_ = nullptr;
 };
 
 }  // namespace vc::qt

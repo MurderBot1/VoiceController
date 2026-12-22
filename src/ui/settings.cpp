@@ -13,6 +13,8 @@
 
 #include "agent/history.h"
 #include "agent/providers/model_manager.h"
+#include "agent/memory.h"
+#include "agent/routines.h"
 #include "agent/skills.h"
 #include "agent/types.h"
 #include "app/secrets.h"
@@ -40,6 +42,7 @@ enum : int {
     ID_SAVE = 160,
     ID_SK_NEW = 200, ID_SK_NAME, ID_SK_DESC, ID_SK_INSTR, ID_SK_SAVE, ID_SK_DELETE,
     ID_CV_TEXT = 210, ID_CV_CLEAR,
+    ID_NAV_MEMORY = 220, ID_MEM_FACTS, ID_MEM_SAVE, ID_MEM_ROUTINES,
     ID_ROW0 = 300,   // skill list rows: ID_ROW0 + visible index
     ID_CROW0 = 500,  // conversation list rows
 };
@@ -137,6 +140,13 @@ private:
     void draw_tool_row(const DRAWITEMSTRUCT& di);
     void tools_action(int id);
     int row_total() const { return sk_mode_ ? (int)tools_.size() : (int)skills_.size(); }
+    // memory page
+    void build_memory(int LX, int total_w);
+    void reload_memory();
+    void save_memory();
+    RECT mem_status_rc_{};
+    std::wstring mem_status_;
+    bool mem_status_ok_ = true;
     // conversations page
     void build_conversations(int LX, int total_w);
     void reload_convs();
@@ -166,7 +176,7 @@ private:
     std::vector<Label> labels_;
     std::vector<Card> cards_;
     std::map<int, Frame> frames_;
-    std::vector<int> page_ids_[3];
+    std::vector<int> page_ids_[4];
     RECT hint_rc_{}, detected_rc_{}, test_rc_{}, dl_rc_{}, title_rc_{}, subtitle_rc_{}, sk_status_rc_{}, sk_list_rc_{};
     static constexpr int SB = 190;  // sidebar width
     int W_ = SB + 980, H_ = 760, LX_ = 0, IW_ = 0;
@@ -309,6 +319,7 @@ void Window::build() {
     add_button(ID_NAV_SKILLS, BtnKind::Nav, L"Skills", 16, 136, SB - 32, 42, Surface::Card);
     add_button(ID_NAV_TOOLS, BtnKind::Nav, L"Tools", 16, 184, SB - 32, 42, Surface::Card);
     add_button(ID_NAV_CONV, BtnKind::Nav, L"Conversations", 16, 232, SB - 32, 42, Surface::Card);
+    add_button(ID_NAV_MEMORY, BtnKind::Nav, L"Memory", 16, 280, SB - 32, 42, Surface::Card);
     items_[ID_NAV_SETTINGS].info.icon = 0;
     items_[ID_NAV_SKILLS].info.icon = 1;
     items_[ID_NAV_CONV].info.icon = 2;
@@ -336,6 +347,8 @@ void Window::build() {
     build_skills(LX, RX, CW, PAD);
     build_page_ = 2;
     build_conversations(LX, 924);
+    build_page_ = 3;
+    build_memory(LX, 924);
     build_page_ = -1;
 
     theme_edits();
@@ -346,7 +359,7 @@ void Window::build() {
 void Window::show_page(int p) {
     if (p != 0 && capturing_) cancel_capture();
     page_ = p;
-    for (int pg = 0; pg < 3; ++pg)
+    for (int pg = 0; pg < 4; ++pg)
         for (int id : page_ids_[pg]) ShowWindow(GetDlgItem(hwnd_, id), pg == p ? SW_SHOW : SW_HIDE);
     for (int id : row_ids_) ShowWindow(GetDlgItem(hwnd_, id), p == 1 ? SW_SHOW : SW_HIDE);
     for (int id : crow_ids_) ShowWindow(GetDlgItem(hwnd_, id), p == 2 ? SW_SHOW : SW_HIDE);
@@ -358,9 +371,12 @@ void Window::show_page(int p) {
     } else if (p == 1) {
         if (sk_mode_) { load_tools(); rebuild_rows(); select_tool(tools_.empty() ? -1 : std::clamp(sel_tool_, 0, (int)tools_.size() - 1)); }
         else reload_skills();
-    } else {
+    } else if (p == 2) {
         reload_convs();
+    } else {
+        reload_memory();
     }
+    items_[ID_NAV_MEMORY].info.selected = p == 3;
     items_[ID_NAV_SETTINGS].info.selected = p == 0;
     items_[ID_NAV_SKILLS].info.selected = p == 1 && sk_mode_ == 0;
     items_[ID_NAV_TOOLS].info.selected = p == 1 && sk_mode_ == 1;
@@ -683,12 +699,13 @@ void Window::draw_all() {
     cv_.text(L"v" + widen(VC_VERSION_STRING), D2D1::RectF(60 * s, 43 * s, (float)S(SB) - 8 * s, 58 * s), Style::Small, col(p.sub), Align::Left, true);
 
     // ---- page title
-    static const wchar_t* kTitles[] = {L"Settings", L"Skills", L"Conversations"};
+    static const wchar_t* kTitles[] = {L"Settings", L"Skills", L"Conversations", L"Memory"};
     std::wstring title = (first_ && page_ == 0) ? L"Welcome to VoiceController" : (page_ == 1 && sk_mode_) ? L"Tools" : kTitles[page_];
     std::wstring sub = page_ == 0 ? (first_ ? L"Let's get you set up. You can change all of this later from the tray icon."
                                             : L"Choose your AI, voice and controls.")
                      : page_ == 1 ? (sk_mode_ ? L"Everything the assistant can do: built-in tools plus the plugin tools you or the assistant created." : L"Teach the assistant reusable behaviours. Enabled skills are applied to every request.")
-                                  : L"Your recent voice commands and what the assistant did with them.";
+                     : page_ == 2 ? L"Your recent voice commands and what the assistant did with them."
+                                  : L"What the assistant remembers about you, and your routines.";
     cv_.text(title, RF(title_rc_), Style::Title, col(p.text), Align::Left, true);
     cv_.text(sub, RF(subtitle_rc_), Style::Subtitle, col(p.sub), Align::Left, true);
 
@@ -757,6 +774,10 @@ void Window::draw_all() {
             cv_.text(widen(buf), D2D1::RectF((float)sk_list_rc_.left, (float)sk_list_rc_.bottom - 2 * s, (float)sk_list_rc_.right, (float)sk_list_rc_.bottom + 18 * s),
                      Style::Small, col(p.sub), Align::Left, false, false);
         }
+    } else if (page_ == 3) {
+        if (!mem_status_.empty())
+            cv_.text(mem_status_, RF(mem_status_rc_), Style::Small, col(mem_status_ok_ ? p.ok : p.danger), Align::Left, false, true);
+        cv_.text(L"Stored only on this PC. Passwords and keys are never saved.", RF(hint_rc_), Style::Small, col(p.sub), Align::Left, true);
     } else {
         if (convs_.empty())
             cv_.text(L"No conversations yet.\nHold your push-to-talk button, speak a command and release.", RF(conv_list_rc_), Style::Body, col(p.sub), Align::Left, false, true);
@@ -879,7 +900,7 @@ std::string Window::text_of(int id) const {
 }
 
 void Window::theme_edits() {
-    for (int id : {ID_SK_INSTR, ID_CV_TEXT})
+    for (int id : {ID_SK_INSTR, ID_CV_TEXT, ID_MEM_FACTS, ID_MEM_ROUTINES})
         if (HWND e = GetDlgItem(hwnd_, id)) SetWindowTheme(e, is_dark() ? L"DarkMode_Explorer" : L"Explorer", nullptr);
 }
 
@@ -1346,6 +1367,62 @@ void Window::clear_history() {
     reload_convs();
 }
 
+// ------------------------------------------------------------------------------------------ memory page
+void Window::build_memory(int LX, int total_w) {
+    const int PAD = 20, half = (total_w - 24) / 2, RX = LX + half + 24, IW = half - 2 * PAD;
+    cards_.push_back({R(LX, 96, half, 570), L"Remembered facts (one per line)", 3});
+    add_edit(ID_MEM_FACTS, "", LX + PAD, 96 + 54, IW, 420, false, true);
+    mem_status_rc_ = R(LX + PAD, 96 + 54 + 428, IW - 140, 36);
+    add_button(ID_MEM_SAVE, BtnKind::Primary, L"Save memory", LX + PAD + IW - 130, 96 + 570 - PAD - 38, 130, 38);
+    cards_.push_back({R(RX, 96, half, 570), L"Routines", 3});
+    add_edit(ID_MEM_ROUTINES, "", RX + PAD, 96 + 54, IW, 420, false, true);
+    SendMessageW(GetDlgItem(hwnd_, ID_MEM_ROUTINES), EM_SETREADONLY, TRUE, 0);
+    add_label(L"Say \"create a routine called...\" to add or change one, or \"delete the ... routine\".", RX + PAD, 96 + 54 + 430, IW, 36,
+              Style::Small, true);
+}
+
+static std::string crlf(const std::string& s) {
+    std::string out;
+    for (char c : s) {
+        if (c == '\n') out += '\r';
+        out += c;
+    }
+    return out;
+}
+
+void Window::reload_memory() {
+    std::string facts;
+    for (auto& f : memory::load()) facts += f.text + "\n";
+    set_edit(ID_MEM_FACTS, crlf(facts));
+    tools::Registry reg;
+    tools::register_builtin_tools(reg);
+    std::string text;
+    for (auto& r : routines::load()) text += routines::describe(r, reg) + "\n\n";
+    set_edit(ID_MEM_ROUTINES, crlf(text.empty() ? "No routines yet." : text));
+    mem_status_.clear();
+    inval(mem_status_rc_);
+}
+
+void Window::save_memory() {
+    HWND e = GetDlgItem(hwnd_, ID_MEM_FACTS);
+    std::wstring buf((size_t)GetWindowTextLengthW(e) + 1, L'\0');
+    buf.resize((size_t)GetWindowTextW(e, buf.data(), (int)buf.size()));
+    std::vector<std::string> lines;
+    std::string all = narrow(buf);
+    for (size_t start = 0; start <= all.size();) {
+        size_t nl = all.find('\n', start);
+        if (nl == std::string::npos) nl = all.size();
+        lines.push_back(trim(all.substr(start, nl - start)));
+        start = nl + 1;
+    }
+    std::string err;
+    bool ok = memory::replace_all(lines, &err);
+    if (ok) reload_memory();
+    mem_status_ok_ = ok;
+    mem_status_ = ok ? L"Saved." : widen(err);
+    inval(mem_status_rc_);
+}
+
 // ------------------------------------------------------------------------------------------ tools view (Skills page, 2nd mode)
 std::function<void()> g_tools_changed;  // set by the app: reload plugin tools into the live registry
 
@@ -1522,7 +1599,8 @@ void Window::tools_action(int id) {
 }
 
 void Window::on_command(int id, int code) {
-    if (id == ID_BASEURL || id == ID_APIKEY || id == ID_MODEL || id == ID_SK_NAME || id == ID_SK_DESC || id == ID_SK_INSTR) {
+    if (id == ID_BASEURL || id == ID_APIKEY || id == ID_MODEL || id == ID_SK_NAME || id == ID_SK_DESC || id == ID_SK_INSTR ||
+        id == ID_MEM_FACTS || id == ID_MEM_ROUTINES) {
         if (code == EN_SETFOCUS || code == EN_KILLFOCUS) inval(frames_[id].r);
         return;
     }
@@ -1540,6 +1618,8 @@ void Window::on_command(int id, int code) {
     case ID_NAV_TOOLS: if (sk_mode_ != 1) set_sk_mode(1); show_page(1); break;
     case ID_NAV_CONV: show_page(2); break;
     case ID_CV_CLEAR: clear_history(); break;
+    case ID_NAV_MEMORY: show_page(3); break;
+    case ID_MEM_SAVE: save_memory(); break;
     case ID_TH_SYS: set_theme("system"); break;
     case ID_TH_LIGHT: set_theme("light"); break;
     case ID_TH_DARK: set_theme("dark"); break;

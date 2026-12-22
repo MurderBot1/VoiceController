@@ -14,5 +14,7 @@ void register_skill_tools(Registry&);
 void register_browser_tools(Registry&);
 void register_browser_tools_unix(Registry&);  // macOS/Linux browser tools (A12 browser-unix)
 void register_create_tool(Registry&);
+void register_memory_tools(Registry&);
+void register_routine_tools(Registry&);
 bool is_readonly_powershell(const std::string& cmd);
 }  // namespace vc::tools

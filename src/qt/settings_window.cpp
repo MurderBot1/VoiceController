@@ -14,6 +14,7 @@
 #include "qt/binding_capture.h"
 #include "qt/pages/conversations_page.h"
 #include "qt/pages/general_page.h"
+#include "qt/pages/memory_page.h"
 #include "qt/pages/page_style.h"
 #include "qt/pages/skills_page.h"
 #include "qt/theme.h"
@@ -77,9 +78,9 @@ SettingsWindow::SettingsWindow(SettingsContext ctx, bool first_run, QWidget* par
 
     auto* nav_group = new QButtonGroup(this);
     nav_group->setExclusive(true);
-    const char* nav_names[3] = {"Settings", "Skills", "Conversations"};
-    const char* nav_objects[3] = {"navSettings", "navSkills", "navConversations"};
-    for (int i = 0; i < 3; ++i) {
+    const char* nav_names[4] = {"Settings", "Skills", "Conversations", "Memory"};
+    const char* nav_objects[4] = {"navSettings", "navSkills", "navConversations", "navMemory"};
+    for (int i = 0; i < 4; ++i) {
         auto* b = new QPushButton(QString::fromLatin1(nav_names[i]), sidebar);
         b->setObjectName(QStringLiteral("nav"));
         b->setProperty("navId", i);
@@ -141,6 +142,8 @@ SettingsWindow::SettingsWindow(SettingsContext ctx, bool first_run, QWidget* par
     stack_->addWidget(general_);
     stack_->addWidget(skills_);
     stack_->addWidget(conversations_);
+    memory_ = new MemoryPage(stack_);
+    stack_->addWidget(memory_);
     content->addWidget(stack_, 1);
 
     auto* footer = new QHBoxLayout();
@@ -233,10 +236,10 @@ void SettingsWindow::preview_theme(const std::string& mode) {
 }
 
 void SettingsWindow::set_page(int page) {
-    if (page < 0 || page > 2) page = 0;
+    if (page < 0 || page > 3) page = 0;
     page_ = page;
     stack_->setCurrentIndex(page);
-    for (int i = 0; i < 3; ++i) nav_[i]->setChecked(i == page);
+    for (int i = 0; i < 4; ++i) nav_[i]->setChecked(i == page);
 
     if (page == 0) {
         title_->setText(first_run_ ? QStringLiteral("Welcome to VoiceController") : QStringLiteral("Settings"));
@@ -250,6 +253,11 @@ void SettingsWindow::set_page(int page) {
             QStringLiteral("Teach the assistant reusable behaviours. Enabled skills are applied to every request."));
         hint_->setText(QStringLiteral("Skills are saved with the Save skill button."));
         skills_->reload();
+    } else if (page == 3) {
+        title_->setText(QStringLiteral("Memory"));
+        subtitle_->setText(QStringLiteral("What the assistant remembers about you, and your routines."));
+        hint_->setText(QStringLiteral("Stored only on this computer. Passwords and keys are never saved."));
+        memory_->reload();
     } else {
         title_->setText(QStringLiteral("Conversations"));
         subtitle_->setText(QStringLiteral("Your recent voice commands and what the assistant did with them."));
