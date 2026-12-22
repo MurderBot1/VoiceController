@@ -44,6 +44,9 @@ struct Config {
     std::string local_base_url = "http://localhost:11434";  // used when falling back from a rate-limited cloud provider
     std::string local_model = "qwen3.5:9b";
 
+    // screen reading: screenshot pictures may be sent to a cloud AI (local models get them regardless)
+    bool send_screenshots_to_cloud = false;
+
     // update / install
     std::string update_mode = "auto";  // auto | notify | off
     std::string update_channel = "stable";

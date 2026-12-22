@@ -4,6 +4,7 @@
 #include <atomic>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "tools/registry.h"
 
@@ -15,6 +16,10 @@ struct CallContext {
     std::function<bool(const std::string& description)> confirm;  // empty = nobody to ask, so confirm calls are declined
     std::function<void(const std::string& tool, const std::string& summary)> on_tool;
     const std::atomic<bool>* cancel = nullptr;
+    // Per call, set by the agent loop: why no picture may be attached (null = it may).
+    mutable const char* no_pictures = nullptr;
+    // Set when any tool run for this call (including a routine step) returned private data such as screen contents.
+    mutable bool private_seen = false;
 };
 
 const CallContext* current_call();  // null outside an agent run
@@ -33,10 +38,12 @@ private:
 struct Invocation {
     std::string result;
     bool declined = false;
+    std::vector<agent::Image> images;
 };
 
 // Looks the tool up, asks for confirmation when its tier needs it, then runs it. `prompt_prefix` is put in front of the
 // confirmation text (routines use it to say which step is asking).
-Invocation invoke(const Registry& r, const std::string& name, const json& args, const std::string& prompt_prefix = "");
+Invocation invoke(const Registry& r, const std::string& name, const json& args, const std::string& prompt_prefix = "",
+                  bool want_pictures = false);
 
 }  // namespace vc::tools

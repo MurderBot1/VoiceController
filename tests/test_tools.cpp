@@ -28,7 +28,7 @@ TEST(registry_has_all_v1_tools_with_valid_schemas) {
                            "toggle_mute", "media_control", "get_system_stats", "lock_screen", "type_text", "press_hotkey", "scroll",
                            "open_url", "web_search", "get_clipboard", "set_clipboard", "search_files", "read_file", "write_note",
                            "run_powershell", "create_skill", "browser_snapshot", "browser_click", "browser_type", "browser_navigate", "browser_get_text", "browser_tabs", "create_tool", "delete_tool",
-                           "remember", "list_memories", "forget", "save_routine", "list_routines", "run_routine", "delete_routine"};
+                           "remember", "list_memories", "forget", "save_routine", "list_routines", "run_routine", "delete_routine", "read_screen", "look_at_screen"};
     for (auto n : names) {
         auto* t = reg().find(n);
         CHECK(t != nullptr);
@@ -36,7 +36,7 @@ TEST(registry_has_all_v1_tools_with_valid_schemas) {
         CHECK(t->parameters["type"] == "object" && t->parameters.contains("properties"));
         CHECK(!t->description.empty() && t->run);
     }
-    CHECK(reg().size() == 38);
+    CHECK(reg().size() == 40);
 }
 
 TEST(safety_tiers) {

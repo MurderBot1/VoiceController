@@ -13,5 +13,6 @@ void register_builtin_tools(Registry& r) {
     register_create_tool(r);
     register_memory_tools(r);
     register_routine_tools(r);
+    register_screen_tools(r);
 }
 }  // namespace vc::tools

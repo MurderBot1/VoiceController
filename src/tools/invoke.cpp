@@ -10,7 +10,8 @@ const CallContext* current_call() { return g_call; }
 ScopedCall::ScopedCall(CallContext c) : ctx_(std::move(c)), prev_(g_call) { g_call = &ctx_; }
 ScopedCall::~ScopedCall() { g_call = prev_; }
 
-Invocation invoke(const Registry& r, const std::string& name, const json& args, const std::string& prompt_prefix) {
+Invocation invoke(const Registry& r, const std::string& name, const json& args, const std::string& prompt_prefix,
+                  bool want_pictures) {
     Invocation out;
     const Tool* tool = r.find(name);
     if (!tool) {
@@ -29,7 +30,14 @@ Invocation invoke(const Registry& r, const std::string& name, const json& args, 
             }
         }
         if (c && c->on_tool) c->on_tool(name, summary);
-        out.result = tool->run(args);
+        const char* why_not = want_pictures && tool->run_with_images && c ? c->no_pictures : nullptr;
+        if (want_pictures && tool->run_with_images && !why_not) {
+            out.result = tool->run_with_images(args, out.images);
+        } else {
+            out.result = tool->run(args);
+            if (why_not) out.result = std::string(why_not) + "\n" + out.result;  // first, so never cut off
+        }
+        if (c && tool->private_result && out.result.rfind("Error", 0) != 0) c->private_seen = true;
     } catch (const std::exception& e) {
         out.result = std::string("Error: ") + e.what();
     }
