@@ -46,6 +46,26 @@ static std::string truncate(const std::string& s, size_t n) {
     return s.size() <= n ? s : s.substr(0, n) + "... [truncated]";
 }
 
+static const char* const kNoVision = "(This model cannot see images, so no picture was attached. Use the screen text.)";
+static const char* const kNotAllowed =
+    "(No picture was attached: sending screenshots to a cloud AI is turned off in Settings. Use the screen text.)";
+
+// Statuses a text-only model or server answers a picture with (not auth, quota or network failures).
+static bool rejects_pictures(int status) {
+    return status == 400 || status == 404 || status == 413 || status == 415 || status == 422 || status == 500 || status == 501;
+}
+
+static bool drop_images(std::vector<Message>& msgs, const std::string& note) {
+    bool any = false;
+    for (auto& m : msgs) {
+        if (m.images.empty()) continue;
+        m.images.clear();
+        m.content = note + "\n" + m.content;
+        any = true;
+    }
+    return any;
+}
+
 RunResult Agent::run(Provider& provider, const std::string& user_text, const RunContext& ctx, const RunHooks& hooks) {
     RunResult result;
     std::vector<Message> msgs;
@@ -60,10 +80,17 @@ RunResult Agent::run(Provider& provider, const std::string& user_text, const Run
     std::string final_text;
     bool finished = false;
 
+    bool pictures_rejected = false;  // the server refused a request that carried a picture
     for (int step = 0; step < max_steps_ + 1 && !finished; ++step) {
         if (hooks.cancel && hooks.cancel->load()) { result.error = "cancelled"; return result; }
         // On the last allowed round, withhold tools so the model must answer.
-        ChatResult r = provider.chat(msgs, step >= max_steps_ ? std::vector<ToolSpec>{} : specs, hooks.cancel);
+        const auto offered = step >= max_steps_ ? std::vector<ToolSpec>{} : specs;
+        ChatResult r = provider.chat(msgs, offered, hooks.cancel);
+        if (!r.ok && rejects_pictures(r.http_status) && drop_images(msgs, kNoVision)) {
+            log("the model rejected a picture (HTTP %d); retrying with text only", r.http_status);
+            pictures_rejected = true;
+            r = provider.chat(msgs, offered, hooks.cancel);
+        }
         if (!r.ok) {
             result.error = r.error.empty() ? "the AI request failed" : r.error;
             result.rate_limited = r.rate_limited;
@@ -100,14 +127,30 @@ RunResult Agent::run(Provider& provider, const std::string& user_text, const Run
                 } else {
                     if (hooks.on_tool) hooks.on_tool(call.name, summary);
                     try {
-                        tm.content = tool->run(call.args);
+                        const char* why_not = nullptr;
+                        if (tool->run_with_images) {
+                            if (!ctx.send_images_to_cloud && !provider.images_stay_local()) why_not = kNotAllowed;
+                            else if (pictures_rejected || !provider.supports_vision()) why_not = kNoVision;
+                        }
+                        if (tool->run_with_images && !why_not) {
+                            std::vector<Image> images;
+                            tm.content = tool->run_with_images(call.args, images);
+                            if (!images.empty()) drop_images(msgs, "(older screen capture removed)");  // keep the latest only
+                            tm.images = std::move(images);
+                        } else {
+                            tm.content = tool->run(call.args);
+                            if (why_not) tm.content = std::string(why_not) + "\n" + tm.content;  // first, so never cut off
+                        }
                     } catch (const std::exception& e) {
                         tm.content = std::string("Error: ") + e.what();
                     }
                 }
             }
-            log("tool %s -> %s", summary.c_str(), truncate(tm.content, 200).c_str());
-            if (hooks.on_tool_result) hooks.on_tool_result(summary, tm.content);
+            // Screen contents go to the model only: not to the log or the conversation history.
+            const bool hide = tool && tool->private_result && tm.content.rfind("Error", 0) != 0;
+            const std::string shown = hide ? "(screen contents not recorded)" : tm.content;
+            log("tool %s -> %s", summary.c_str(), truncate(shown, 200).c_str());
+            if (hooks.on_tool_result) hooks.on_tool_result(summary, shown);
             tm.content = truncate(tm.content, 4000);
             msgs.push_back(std::move(tm));
         }

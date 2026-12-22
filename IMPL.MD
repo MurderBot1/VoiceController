@@ -397,6 +397,9 @@ The settings window now has a left sidebar with **Settings**, **Skills** and **C
 ### Browser tools (Windows UI Automation)
 `src/tools/browser.cpp`: six tools that drive the user's real browser (Chrome, Edge, Firefox, Brave, Opera, Vivaldi...) with no extension or debug port: `browser_snapshot` (numbered visible links/buttons/text boxes/checkboxes of the page, plus title and URL), `browser_click`, `browser_type`, `browser_navigate`, `browser_get_text`, `browser_tabs`. All are moderate tier (shown on the HUD card). Safety: click/type/tabs refuse to act if a different browser window is in front than the one snapshotted; password fields are never typed into; navigate allows only http/https. Click/type by text take a snapshot automatically. Verified against an isolated Edge window (throwaway profile): click, type (page received input events), checkbox, navigate, get_text, tabs, link click.
 
+### Screen reading (Windows)
+`src/tools/screen.cpp` + `screen_text.*`: `read_screen` (foreground window, or a monitor; Windows' built-in OCR; rows of `x,y: text` in physical virtual-screen pixels, optional `find`) and `look_at_screen` (same text plus a PNG/JPEG, long edge <= 1568 px, attached to the tool message). Every adapter carries `Message::images` (Anthropic: inside `tool_result`; OpenAI-compatible and Ollama: a user message after the tool results; Gemini: inside `functionResponse.parts` on Gemini 3, sibling `inlineData` parts before it). Pictures go to a cloud model only with `send_screenshots_to_cloud` (Settings > Privacy, off by default); loopback Ollama/custom servers get them regardless (Ollama cloud models count as cloud). Text-only models (Ollama `/api/show`, or a server rejecting the request) fall back to the OCR text. Screen results are not written to the log or conversation history. Capture is tested against a window the test creates.
+
 ---
 
 ## 14. Cross-platform release (macOS / Linux + Windows rebinding) — as built

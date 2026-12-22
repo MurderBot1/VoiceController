@@ -111,7 +111,7 @@ target_link_libraries(voicecontroller_cli PRIVATE vc_portable_core)
 # Portable tests: everything that does not need Windows-only code, plus tests/portable/*.cpp.
 set(VC_PORTABLE_TEST_SOURCES
     tests/test_main.cpp tests/test_agent.cpp tests/test_history.cpp tests/test_skills.cpp tests/test_util.cpp
-    tests/test_process.cpp tests/test_plugins.cpp tests/test_create_tool.cpp)
+    tests/test_process.cpp tests/test_plugins.cpp tests/test_create_tool.cpp tests/test_images.cpp)
 file(GLOB VC_PORTABLE_NEW_TESTS CONFIGURE_DEPENDS tests/portable/*.cpp)
 list(APPEND VC_PORTABLE_TEST_SOURCES ${VC_PORTABLE_NEW_TESTS})
 add_executable(vc_portable_tests ${VC_PORTABLE_EXCLUDE} ${VC_PORTABLE_TEST_SOURCES})

@@ -28,6 +28,9 @@ struct Tool {
     std::function<bool()> available;
     // "builtin" (compiled in) or "plugin" (loaded from a JSON manifest; replaced on reload).
     std::string source = "builtin";
+    // Optional: used instead of `run` when the model may receive pictures (see Agent::run); `run` is the text-only result.
+    std::function<std::string(const json& args, std::vector<agent::Image>& images)> run_with_images;
+    bool private_result = false;  // the result shows the user's screen: kept out of logs and history
 };
 
 // Read-only description of a registered tool (for the Settings > Skills > Tools view).

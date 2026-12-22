@@ -35,7 +35,7 @@ enum : int {
     ID_NAV_SETTINGS = 96, ID_NAV_SKILLS, ID_NAV_CONV, ID_NAV_TOOLS,
     ID_PROVIDER = 100, ID_BASEURL, ID_APIKEY, ID_MODEL, ID_MODELMENU, ID_TEST,
     ID_TIER = 120, ID_DOWNLOAD, ID_DLCANCEL,
-    ID_PTT = 140, ID_CORNER, ID_BACKEND, ID_UPDATE, ID_TTS, ID_SUPPRESS, ID_AUTOSTART, ID_HUDMON,
+    ID_PTT = 140, ID_CORNER, ID_BACKEND, ID_UPDATE, ID_TTS, ID_SUPPRESS, ID_AUTOSTART, ID_HUDMON, ID_SCREENSHOTS,
     ID_BIND_ADD = 150, ID_BIND_RESET, ID_CHIP0 = 152,  // ID_CHIP0 + index (0..2)
     ID_SAVE = 160,
     ID_SK_NEW = 200, ID_SK_NAME, ID_SK_DESC, ID_SK_INSTR, ID_SK_SAVE, ID_SK_DELETE,
@@ -454,10 +454,11 @@ void Window::build_general(int LX, int RX, int CW, int PAD) {
 
     // ---- right: privacy card (kept directly under the controls card)
     int py = 96 + 476 + 8;
-    cards_.push_back({R(RX, py, CW, 106), L"Privacy", 0});
-    add_label(L"Speech recognition and spoken replies always run on your PC. With a cloud AI provider, only the transcribed text and the "
-              L"results of tool calls are sent to that provider.",
-              RX + PAD, py + 44, IW, 52, Style::Small, true);
+    cards_.push_back({R(RX, py, CW, 112), L"Privacy", 0});
+    add_label(L"Speech is processed on your PC. A cloud AI receives your transcript and tool results, including text read from "
+              L"the screen.",
+              RX + PAD, py + 42, IW, 34, Style::Small, true);
+    add_toggle(ID_SCREENSHOTS, L"Send screenshot images to cloud AI", cfg_.send_screenshots_to_cloud, RX + PAD, py + 76, IW);
 }
 
 void Window::build_skills(int LX, int RX, int CW, int PAD) {
@@ -1104,6 +1105,7 @@ void Window::do_save() {
     c.tts_enabled = toggles_[ID_TTS];
     c.suppress_default_action = toggles_[ID_SUPPRESS];
     c.autostart = toggles_[ID_AUTOSTART];
+    c.send_screenshots_to_cloud = toggles_[ID_SCREENSHOTS];
     c.theme = theme_choice_;
     c.setup_completed = true;
     c.save();
@@ -1547,7 +1549,7 @@ void Window::on_command(int id, int code) {
     case ID_PTT: start_capture(false); break;
     case ID_BIND_ADD: start_capture(true); break;
     case ID_BIND_RESET: reset_bindings(); break;
-    case ID_TTS: case ID_SUPPRESS: case ID_AUTOSTART:
+    case ID_TTS: case ID_SUPPRESS: case ID_AUTOSTART: case ID_SCREENSHOTS:
         toggles_[id] = !toggles_[id];
         items_[id].info.selected = toggles_[id];
         InvalidateRect(GetDlgItem(hwnd_, id), nullptr, FALSE);

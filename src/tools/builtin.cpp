@@ -11,5 +11,6 @@ void register_builtin_tools(Registry& r) {
     register_skill_tools(r);
     register_browser_tools(r);
     register_create_tool(r);
+    register_screen_tools(r);
 }
 }  // namespace vc::tools

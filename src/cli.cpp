@@ -156,6 +156,7 @@ int cmd_ask(const Config& cfg, int argc, wchar_t** argv) {
     auto t0 = std::chrono::steady_clock::now();
     agent::RunContext ctx;
     ctx.skills_text = skills::prompt_section(skills::load());  // same skill instructions the app gives the assistant
+    ctx.send_images_to_cloud = cfg.send_screenshots_to_cloud;
     auto r = ag.run(*provider, text, ctx, hooks);
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     out(r.ok ? "answer (" + std::to_string(ms) + " ms): " + r.answer : "ERROR: " + r.error);

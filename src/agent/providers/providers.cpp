@@ -54,6 +54,12 @@ class OllamaProvider : public Provider {
 public:
     OllamaProvider(std::string base, std::string model) : base_(strip_slash(std::move(base))), model_(std::move(model)) {}
     std::string id() const override { return "ollama"; }
+    bool supports_vision() override { probe(); return vision_; }
+    bool images_stay_local() override {
+        if (!is_loopback_url(base_) || is_ollama_cloud_model(model_)) return false;
+        probe();
+        return !remote_;
+    }
     ChatResult chat(const std::vector<Message>& m, const std::vector<ToolSpec>& t, const std::atomic<bool>* cancel) override {
         json body = ollama::build_request(model_, m, t);
         auto resp = post_json(base_ + "/api/chat", {}, body, cancel, 180000);
@@ -79,7 +85,22 @@ public:
         return t;
     }
 private:
+    // /api/show: "capabilities" says whether the model sees pictures; "remote_host" marks a cloud-hosted model.
+    void probe() {
+        if (probed_) return;
+        probed_ = true;
+        auto resp = post_json(base_ + "/api/show", {}, json{{"model", model_}}, nullptr, 10000);
+        if (!resp.ok()) return;  // unknown: assume vision, a rejected request is retried without the picture
+        json j = json::parse(resp.body, nullptr, false);
+        if (!j.is_object()) return;
+        if (j.contains("remote_host") && j["remote_host"].is_string()) remote_ = !j["remote_host"].get<std::string>().empty();
+        if (j.contains("capabilities") && j["capabilities"].is_array()) {
+            vision_ = false;
+            for (auto& c : j["capabilities"]) if (c == "vision") vision_ = true;
+        }
+    }
     std::string base_, model_;
+    bool probed_ = false, vision_ = true, remote_ = false;
 };
 
 // ---------------------------------------------------------------- OpenAI-compatible
@@ -88,6 +109,7 @@ public:
     OpenAiProvider(std::string id, std::string base, std::string model, std::string key)
         : id_(std::move(id)), base_(strip_slash(std::move(base))), model_(std::move(model)), key_(std::move(key)) {}
     std::string id() const override { return id_; }
+    bool images_stay_local() override { return is_loopback_url(base_); }  // e.g. LM Studio / llama.cpp on this PC
     ChatResult chat(const std::vector<Message>& m, const std::vector<ToolSpec>& t, const std::atomic<bool>* cancel) override {
         auto resp = post_json(base_ + "/chat/completions", auth(), openai::build_request(model_, m, t), cancel);
         auto r = finish(resp, openai::parse_response);
@@ -158,7 +180,7 @@ public:
     ChatResult chat(const std::vector<Message>& m, const std::vector<ToolSpec>& t, const std::atomic<bool>* cancel) override {
         std::string model = model_.rfind("models/", 0) == 0 ? model_.substr(7) : model_;
         auto resp = post_json(base_ + "/v1beta/models/" + model + ":generateContent", {{"x-goog-api-key", key_}},
-                              gemini::build_request(m, t), cancel);
+                              gemini::build_request(m, t, model), cancel);
         auto r = finish(resp, gemini::parse_response);
         if (!r.ok && (resp.status == 400 || resp.status == 403) && resp.body.find("API key") != std::string::npos)
             r.error = "Invalid or missing API key";

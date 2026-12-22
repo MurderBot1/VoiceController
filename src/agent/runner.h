@@ -12,6 +12,7 @@ struct RunContext {
     std::string foreground_title;
     std::string foreground_process;
     std::string skills_text;  // enabled skills (see skills::prompt_section)
+    bool send_images_to_cloud = false;  // Config::send_screenshots_to_cloud; local models get pictures regardless
 };
 
 struct RunHooks {

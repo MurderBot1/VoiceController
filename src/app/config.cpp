@@ -129,6 +129,7 @@ Config Config::load() {
         get(u, "mode", c.update_mode);
         get(u, "channel", c.update_channel);
     }
+    get(j, "send_screenshots_to_cloud", c.send_screenshots_to_cloud);
     get(j, "autostart", c.autostart);
     get(j, "theme", c.theme);
     get(j, "debug_save_audio", c.debug_save_audio);
@@ -152,6 +153,7 @@ bool Config::save() const {
                 {"max_tool_steps", max_tool_steps}, {"fallback_to_local", fallback_to_local},
                 {"local_base_url", local_base_url}, {"local_model", local_model}};
     j["update"] = {{"mode", update_mode}, {"channel", update_channel}};
+    j["send_screenshots_to_cloud"] = send_screenshots_to_cloud;
     j["autostart"] = autostart;
     j["theme"] = theme;
     j["debug_save_audio"] = debug_save_audio;
