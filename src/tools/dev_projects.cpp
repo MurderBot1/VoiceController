@@ -118,7 +118,7 @@ bool is_inside(const fs::path& child, const fs::path& parent) {
     fs::path p = fs::weakly_canonical(parent, ec);
     if (ec) p = parent.lexically_normal();
     auto ci = c.begin();
-    for (auto& part : p) {
+    for (const auto& part : p) {
         if (part.empty()) continue;  // trailing separator
         if (ci == c.end()) return false;
 #ifdef _WIN32
