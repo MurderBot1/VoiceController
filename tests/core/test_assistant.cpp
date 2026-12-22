@@ -740,6 +740,19 @@ TEST(assistant_dismiss_cancels_agent_and_removes_card) {
         if (c.id == 1) CHECK(c.kind != core::CardKind::Done);
 }
 
+TEST(assistant_stop_command_cancels_running_conversation) {
+    Env e("stop");
+    e.provider.set_hold(true);
+    auto a = e.make();
+    a->submit_text("long task");
+    CHECK(wait_ui(e.ui, [&] { return e.provider.active_count() == 1; }));
+    a->submit_text("Stop.");
+    CHECK(wait_ui(e.ui, [&] { return a->idle() && e.ui.cards.count(1) && e.ui.cards[1].card.status == "Stopped"; }));
+    CHECK(e.provider.cancelled_count() >= 1);
+    CHECK(!e.ui.cards.count(2));  // the "stop" itself leaves no conversation behind
+    CHECK(history::load().empty());
+}
+
 TEST(assistant_dismiss_stops_tts) {
     Env e("tts");
     e.cfg.tts_enabled = true;

@@ -10,6 +10,7 @@ void register_builtin_tools(Registry& r) {
     register_shell_tools(r);
     register_skill_tools(r);
     register_browser_tools(r);
+    register_app_control_tools(r);
     register_create_tool(r);
 }
 }  // namespace vc::tools

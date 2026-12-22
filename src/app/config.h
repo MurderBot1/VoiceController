@@ -39,7 +39,7 @@ struct Config {
     std::string provider = "ollama";  // ollama | openai | anthropic | gemini | groq | openrouter | custom
     std::string base_url = "http://localhost:11434";
     std::string model = "qwen3.5:9b";
-    int max_tool_steps = 5;
+    int max_tool_steps = 15;  // tool rounds per command (1..30)
     bool fallback_to_local = false;
     std::string local_base_url = "http://localhost:11434";  // used when falling back from a rate-limited cloud provider
     std::string local_model = "qwen3.5:9b";

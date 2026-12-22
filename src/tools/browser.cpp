@@ -1,22 +1,18 @@
 // Browser control through Windows UI Automation: works with the user's real Chrome / Edge / Firefox / Brave window,
 // no extension or debug port needed. The assistant first calls browser_snapshot to get a numbered list of the visible
 // interactive elements, then browser_click / browser_type with those numbers.
-#include <windows.h>
-#include <oleauto.h>
-#include <uiautomation.h>
-#include <wrl/client.h>
-
 #include <algorithm>
 #include <mutex>
 
 #include "tools/builtin.h"
+#include "tools/uia_common.h"
 #include "tools/win_util.h"
 #include "util.h"
 
-using Microsoft::WRL::ComPtr;
-
 namespace vc::tools {
 namespace {
+
+using namespace uia;
 
 const char* kBrowserProcesses[] = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "arc.exe", "chromium.exe"};
 
@@ -24,39 +20,6 @@ bool is_browser_process(const std::string& p) {
     std::string l = to_lower(p);
     for (auto n : kBrowserProcesses) if (l == n) return true;
     return false;
-}
-
-struct CoScope {
-    bool ok;
-    CoScope() : ok(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {}
-    ~CoScope() { if (ok) CoUninitialize(); }
-};
-
-ComPtr<IUIAutomation> automation() {
-    ComPtr<IUIAutomation> ua;
-    CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&ua));
-    return ua;
-}
-
-VARIANT vint(int v) {
-    VARIANT x;
-    VariantInit(&x);
-    x.vt = VT_I4;
-    x.lVal = v;
-    return x;
-}
-
-std::string take_bstr(BSTR b) {
-    if (!b) return {};
-    std::string s = narrow(std::wstring(b, SysStringLen(b)));
-    SysFreeString(b);
-    return s;
-}
-
-ComPtr<IUIAutomationCondition> type_cond(IUIAutomation* ua, CONTROLTYPEID t) {
-    ComPtr<IUIAutomationCondition> c;
-    ua->CreatePropertyCondition(UIA_ControlTypePropertyId, vint((int)t), &c);
-    return c;
 }
 
 // ---- element cache from the latest snapshot ---------------------------------------------------------------
@@ -182,62 +145,6 @@ std::string address_bar_url(IUIAutomation* ua, IUIAutomationElement* window) {
         }
     }
     return {};
-}
-
-// ---- input helpers ------------------------------------------------------------------------------------------
-void key_event(WORD vk, bool down) {
-    INPUT in{};
-    in.type = INPUT_KEYBOARD;
-    in.ki.wVk = vk;
-    in.ki.wScan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
-    in.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
-    SendInput(1, &in, sizeof(in));
-}
-
-void key_combo(WORD mod, WORD key) {
-    key_event(mod, true);
-    key_event(key, true);
-    key_event(key, false);
-    key_event(mod, false);
-}
-
-void send_text(const std::wstring& w) {
-    std::vector<INPUT> batch;
-    auto flush = [&] {
-        if (!batch.empty()) { SendInput((UINT)batch.size(), batch.data(), sizeof(INPUT)); batch.clear(); Sleep(10); }
-    };
-    for (wchar_t c : w) {
-        if (c == L'\r') continue;
-        INPUT d{}, u{};
-        d.type = u.type = INPUT_KEYBOARD;
-        if (c == L'\n') {
-            d.ki.wVk = u.ki.wVk = VK_RETURN;
-            u.ki.dwFlags = KEYEVENTF_KEYUP;
-        } else {
-            d.ki.wScan = u.ki.wScan = c;
-            d.ki.dwFlags = KEYEVENTF_UNICODE;
-            u.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-        }
-        batch.push_back(d);
-        batch.push_back(u);
-        if (batch.size() >= 60) flush();
-    }
-    flush();
-}
-
-void mouse_click_at(int x, int y) {
-    int vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-    int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN), vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-    INPUT in[3] = {};
-    for (auto& i : in) i.type = INPUT_MOUSE;
-    in[0].mi.dx = (LONG)((x - vx) * 65535.0 / std::max(1, vw - 1));
-    in[0].mi.dy = (LONG)((y - vy) * 65535.0 / std::max(1, vh - 1));
-    in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
-    in[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-    in[2].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-    SendInput(1, &in[0], sizeof(INPUT));
-    Sleep(40);
-    SendInput(2, &in[1], sizeof(INPUT));
 }
 
 // Activates an element: UIA patterns first (they work even when the element is partly covered), real mouse click as fallback.
