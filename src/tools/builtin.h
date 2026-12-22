@@ -24,5 +24,6 @@ void register_process_tools(Registry&);
 std::string clean_console_output(const std::string& raw);  // strips progress spinners (winget)
 bool is_valid_package_id(const std::string& id);
 bool is_critical_process(const std::string& name);  // Windows processes end_process refuses
+void register_app_control_tools(Registry&);  // Windows: any desktop app via UI Automation
 bool is_readonly_powershell(const std::string& cmd);
 }  // namespace vc::tools

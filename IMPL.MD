@@ -294,7 +294,7 @@ VoiceController/
 
 ### Safety Guardrails
 - Tiers: `safe` (run), `moderate` (run + HUD notice), `confirm` (compact confirmation prompt).
-- Max 5 tool steps per command. Foreground window title/process injected into the prompt for "minimize this".
+- Max 15 tool steps per command by default (`llm.max_tool_steps`, 1-30). Foreground window title/process injected into the prompt for "minimize this".
 
 ---
 
@@ -350,7 +350,7 @@ VoiceController/
     "provider": "ollama",
     "base_url": "http://localhost:11434",
     "model": "qwen3.5:9b",
-    "max_tool_steps": 5,
+    "max_tool_steps": 15,
     "fallback_to_local": false
   },
   "update": { "mode": "auto", "channel": "stable", "last_check": null },
@@ -408,6 +408,11 @@ The settings window now has a left sidebar with **Settings**, **Skills** and **C
 - **Files** (`src/tools/file_ops.*`, `file_manage.cpp`): `create_folder`, `move_files`, `copy_files`, `rename_file`, `zip_files`, `unzip_file` (bsdtar from System32), `open_path`, `delete_to_recycle_bin`, `organize_folder`. Nothing overwrites. Windows/Program Files are not written to; drive roots and user folders cannot be moved or deleted. Deleting aborts if the shell would delete permanently. Confirmation: delete, applying an organise, moves/copies of more than one file or a folder, opening or creating runnable files.
 - **System** (`device_tools.cpp`, `process_tools.cpp`, `timers.*`): brightness (DDC/CI, WMI for laptop panels), Wi-Fi/Bluetooth (WinRT radios), audio output switch and per-app volume, dark mode, power, process list/end, timers/reminders (in memory, lost on restart), winget search/list/install/update. Confirmation: end process, power, radio off, install/update.
 - Switching the default audio device uses the undocumented `IPolicyConfig` COM interface (no public API exists); the result is read back and reported as an error if it did not take.
+
+### Desktop app control (Windows UI Automation)
+`src/tools/app_control.cpp` (helpers shared with the browser tools in `src/tools/uia_common.*`, decisions in `app_logic.h`): `app_snapshot`, `app_click` (click/double/right, by number, name or x,y), `app_drag`, `app_type`, `app_get_text`, `wait_for_window`. Actions are refused unless the snapshotted window is still in front, and always for elevated windows, VoiceController's own windows and password fields. `app_click`/`app_drag`/`app_type` are confirm tier with auto-approval for harmless targets; delete/send/install-style controls (English labels), a dialog's Yes/OK about such things, unnamed coordinate targets, Enter outside search boxes, typing into terminals and replacing large text ask first.
+
+**Long runs and stopping:** default 15 tool rounds (max 30; a stored old default of 5 is migrated once). Saying "stop" / "cancel" while a conversation is running cancels all of them; closing a card cancels that one. Tools can poll `tools::cancel_requested()`.
 
 ---
 

@@ -1,5 +1,7 @@
 #include "tools/invoke.h"
 
+#include "tools/cancel.h"
+
 namespace vc::tools {
 namespace {
 thread_local const CallContext* g_call = nullptr;
@@ -29,7 +31,13 @@ Invocation invoke(const Registry& r, const std::string& name, const json& args, 
                 return out;
             }
         }
+        if (c && c->cancel && c->cancel->load()) {  // stopped, possibly while we were asking
+            out.declined = true;
+            out.result = "Cancelled by the user.";
+            return out;
+        }
         if (c && c->on_tool) c->on_tool(name, summary);
+        CancelScope cancel_scope(c ? c->cancel : nullptr);
         const char* why_not = want_pictures && tool->run_with_images && c ? c->no_pictures : nullptr;
         if (want_pictures && tool->run_with_images && !why_not) {
             out.result = tool->run_with_images(args, out.images);

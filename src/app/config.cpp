@@ -121,6 +121,8 @@ Config Config::load() {
         get(l, "base_url", c.base_url);
         get(l, "model", c.model);
         get(l, "max_tool_steps", c.max_tool_steps);
+        // 5 was the old stored default; configs written since carry steps_schema, so a deliberate 5 is kept.
+        if (!l.contains("steps_schema") && c.max_tool_steps == 5) c.max_tool_steps = 15;
         get(l, "fallback_to_local", c.fallback_to_local);
         get(l, "local_base_url", c.local_base_url);
         get(l, "local_model", c.local_model);
@@ -136,7 +138,7 @@ Config Config::load() {
     get(j, "debug_save_audio", c.debug_save_audio);
     if (c.min_hold_ms < 0) c.min_hold_ms = 0;
     if (c.max_tool_steps < 1) c.max_tool_steps = 1;
-    if (c.max_tool_steps > 10) c.max_tool_steps = 10;
+    if (c.max_tool_steps > 30) c.max_tool_steps = 30;
     return c;
 }
 
@@ -152,7 +154,7 @@ bool Config::save() const {
                      {"backend_attempt", backend_attempt}, {"bench_ms", bench_ms}, {"bench_key", bench_key}};
     j["tts"] = {{"enabled", tts_enabled}, {"speaker", tts_speaker}, {"speed", tts_speed}};
     j["llm"] = {{"provider", provider}, {"base_url", base_url}, {"model", model},
-                {"max_tool_steps", max_tool_steps}, {"fallback_to_local", fallback_to_local},
+                {"max_tool_steps", max_tool_steps}, {"steps_schema", 2}, {"fallback_to_local", fallback_to_local},
                 {"local_base_url", local_base_url}, {"local_model", local_model}};
     j["update"] = {{"mode", update_mode}, {"channel", update_channel}};
     j["send_screenshots_to_cloud"] = send_screenshots_to_cloud;

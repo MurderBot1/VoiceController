@@ -20,6 +20,7 @@
 #include "agent/skills.h"
 #include "core/frontend_ext.h"
 #include "core/services.h"
+#include "core/stop_command.h"
 #include "platform/process.h"
 #include "tools/plugins.h"
 #include "tools/registry.h"
@@ -216,6 +217,7 @@ struct Assistant::Impl {
 
     void on_ptt(bool down, const platform::Binding& which) {
         if (down) {
+            bool was_speaking = audio_sink && audio_sink->playing();
             if (audio_sink) audio_sink->stop();  // barge-in: pressing the button interrupts speech
             if (audio_source && audio_source->recording()) return;
             if (!speech_ready) {
@@ -249,6 +251,7 @@ struct Assistant::Impl {
             press_dictation = dictate;
             press_time = std::chrono::steady_clock::now();
             press_binding = which;
+            barged_in = was_speaking;
             ui.set_recording(true);
             if (dictate) ui.show_dictating();
             else ui.show_listening(reply_hint);
@@ -315,7 +318,7 @@ struct Assistant::Impl {
                      is_reply ? "Your reply" : "");
 
         ++workers;
-        std::thread([this, s, is_reply, samples = std::move(samples)] {
+        std::thread([this, s, is_reply, interrupted = barged_in, samples = std::move(samples)] {
             init_worker_thread();
             auto t0 = std::chrono::steady_clock::now();
             std::string text = speech ? speech->transcribe(samples) : std::string();
@@ -334,7 +337,7 @@ struct Assistant::Impl {
                     }
                 });
             } else {
-                handle_text(s, text);
+                handle_text(s, text, is_reply, interrupted);
             }
             s->busy = false;
             --workers;
@@ -380,9 +383,9 @@ struct Assistant::Impl {
         auto s = begin_session(&is_reply);
         session_card(s->id, CardKind::Thinking, "Thinking...", "", is_reply ? "Your reply" : "");
         ++workers;
-        std::thread([this, s, text] {
+        std::thread([this, s, text, is_reply] {
             init_worker_thread();
-            handle_text(s, text);
+            handle_text(s, text, is_reply, false);
             s->busy = false;
             --workers;
         }).detach();
@@ -424,6 +427,23 @@ struct Assistant::Impl {
         if (ui.selected_card() == card_id) set_selected_card(0);
     }
 
+    // UI thread: the spoken "stop". Cancels every running conversation and silences speech; their cards stay.
+    void stop_all(int stop_id, bool is_reply) {
+        for (auto& [id, s] : sessions) {
+            if (id == stop_id || !s->busy) continue;
+            s->cancel = true;
+            session_card(id, CardKind::Info, "Stopped", s->last_transcript);
+        }
+        if (audio_sink) audio_sink->stop();
+        log("stop command: cancelled running conversations");
+        auto it = sessions.find(stop_id);
+        if (it != sessions.end() && is_reply)  // "stop" said to an existing conversation: keep its card
+            session_card(stop_id, CardKind::Info, "Stopped", it->second->last_transcript, it->second->last_answer);
+        else
+            dismiss(stop_id);
+        ui.toast(CardKind::Info, "Stopped", "", 2.5);
+    }
+
     void select(int card_id) {
         log("select(%d): known=%d currently_selected=%d", card_id, (int)sessions.count(card_id), ui.selected_card());
         if (!sessions.count(card_id)) return;
@@ -436,9 +456,15 @@ struct Assistant::Impl {
     }
 
     // Worker thread: transcript -> AI agent (tool-calling loop) -> card + spoken answer. One agent per conversation.
-    void handle_text(std::shared_ptr<Session> s, const std::string& text) {
+    void handle_text(std::shared_ptr<Session> s, const std::string& text, bool is_reply, bool interrupted_speech) {
         const int id = s->id;
         std::string quoted = "“" + text + "”";
+        // "Stop" while something is running (or right after interrupting an answer) halts it instead of asking the AI.
+        // With nothing running it is an ordinary request. (`workers` includes this thread.)
+        if (is_stop_command(text) && (interrupted_speech || workers.load() > 1)) {
+            ui.post([this, s, id, is_reply] { stop_all(id, is_reply); });
+            return;
+        }
         ui.post([this, s, id, quoted] {
             if (!sessions.count(id)) return;
             s->last_transcript = quoted;
@@ -509,6 +535,9 @@ struct Assistant::Impl {
             if (svc.host.history_changed) ui.post([this] { if (svc.host.history_changed) svc.host.history_changed(); });
         }
 
+        if (!result.ok && result.error == "cancelled") {  // stopped by voice (a dismissed card is already gone)
+            ui.post([this, id, quoted] { session_card(id, CardKind::Info, "Stopped", quoted); });
+        }
         if (result.ok) {
             std::string ans = result.answer;
             ui.post([this, s, id, quoted, ans] {
@@ -726,6 +755,7 @@ struct Assistant::Impl {
     std::map<int, std::shared_ptr<Session>> sessions;  // UI thread only
     int next_session_id = 0;
     int target_session = 0;       // conversation the current recording replies to (0 = new)
+    bool barged_in = false;       // the current recording interrupted a spoken answer
     std::atomic<int> workers{0};  // running conversation threads
     std::mutex tts_mu, confirm_mu;
     std::atomic<int> speaking_session{0};  // conversation whose answer is being spoken right now
