@@ -24,6 +24,9 @@ Capture capture_monitor(int index);
 // Recognises text with the OCR built into Windows. False with `error` set when OCR is not available.
 bool ocr(const Capture& c, std::vector<Line>& lines, std::string& error);
 
+// Full-size PNG file contents.
+bool encode_png(const Capture& c, std::vector<unsigned char>& out);
+
 // PNG (JPEG if the PNG is large), at most `max_edge` pixels on the long side. Empty data_b64 on failure.
 agent::Image encode(const Capture& c, int max_edge, int& out_w, int& out_h);
 

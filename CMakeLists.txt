@@ -42,6 +42,8 @@ target_link_libraries(vc_core PUBLIC nlohmann_json::nlohmann_json
     winmm shlwapi comctl32 uxtheme uuid crypt32)
 target_link_libraries(vc_core PUBLIC ${sherpa_SOURCE_DIR}/lib/sherpa-onnx-c-api.lib delayimp)
 target_link_options(vc_core INTERFACE /DELAYLOAD:sherpa-onnx-c-api.dll)
+# Screen recording: Windows N editions have no Media Foundation, and the app must still start there.
+target_link_options(vc_core INTERFACE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
 if(MSVC)
     target_compile_options(vc_core PUBLIC /W4 /permissive- /utf-8 /Zc:__cplusplus /wd4996)
 endif()
@@ -79,7 +81,8 @@ set(VC_PORTABLE_SOURCES
     src/tools/memory_tools.cpp src/tools/routine_tools.cpp
     src/tools/mcp_client.cpp src/tools/mcp.cpp
     src/tools/timer_logic.cpp src/tools/timers.cpp
-    src/tools/dev_projects.cpp src/tools/dev_tools.cpp)
+    src/tools/dev_projects.cpp src/tools/dev_tools.cpp
+    src/tools/capture_command.cpp)
 file(GLOB VC_PORTABLE_PLATFORM CONFIGURE_DEPENDS src/platform/*.cpp)   # process.cpp, sysinfo.cpp, ...
 list(APPEND VC_PORTABLE_SOURCES ${VC_PORTABLE_PLATFORM})
 if(EXISTS ${CMAKE_SOURCE_DIR}/src/tools/plugins.cpp)
@@ -121,7 +124,7 @@ set(VC_PORTABLE_TEST_SOURCES
     tests/test_memory_routines.cpp tests/test_images.cpp tests/test_dictation.cpp tests/test_mcp.cpp
     tests/test_selector.cpp tests/test_timers.cpp
     tests/test_dev_tools.cpp
-    tests/test_teach.cpp)
+    tests/test_teach.cpp tests/test_capture_command.cpp)
 file(GLOB VC_PORTABLE_NEW_TESTS CONFIGURE_DEPENDS tests/portable/*.cpp)
 list(APPEND VC_PORTABLE_TEST_SOURCES ${VC_PORTABLE_NEW_TESTS})
 add_executable(vc_portable_tests ${VC_PORTABLE_EXCLUDE} ${VC_PORTABLE_TEST_SOURCES})

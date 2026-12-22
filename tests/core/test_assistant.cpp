@@ -1025,3 +1025,155 @@ TEST(assistant_timer_alert_is_a_card_that_sounds_and_speaks) {
     a->shutdown();
 }
 #endif
+
+// ---------------------------------------------------------------------------------------------------- screen capture
+
+namespace {
+
+// Stands in for the recorder: remembers what was asked, records nothing.
+struct FakeCapture {
+    std::mutex mu;
+    std::vector<std::string> calls;
+    std::atomic<bool> on{false};
+    bool fail = false;
+    tools::capture::Notify notify;
+
+    void add(const std::string& s) {
+        std::lock_guard<std::mutex> lk(mu);
+        calls.push_back(s);
+    }
+    std::vector<std::string> log() {
+        std::lock_guard<std::mutex> lk(mu);
+        return calls;
+    }
+    void install() {
+        auto& c = core::services().capture;
+        c = {};
+        c.screenshot = [this](const nlohmann::json&, const std::atomic<bool>*) {
+            add("screenshot");
+            return tools::capture::Outcome{true, 0, "Screenshot saved", "shot.png"};
+        };
+        c.record = [this](const nlohmann::json& a, const std::atomic<bool>*) {
+            add("record " + a.dump());
+            if (fail) return tools::capture::Outcome{false, 0, "Could not record", "no screen"};
+            on = true;
+            return tools::capture::Outcome{true, 7, "Recording", "to video.mp4"};
+        };
+        c.stop = [this](int id) {
+            add("stop " + std::to_string(id));
+            if (!on.exchange(false)) return tools::capture::Outcome{false, 0, "Not recording", "nothing"};
+            return tools::capture::Outcome{true, 7, "Recording saved", "video.mp4"};
+        };
+        c.recording = [this] { return on.load(); };
+        c.open_last = [this](const std::string& kind) {
+            add("open " + kind);
+            return tools::capture::Outcome{true, 0, "Opened", "shot.png"};
+        };
+        c.set_notify = [this](tools::capture::Notify n) { notify = std::move(n); };
+        c.shutdown = [this] {
+            add("shutdown");
+            on = false;
+        };
+    }
+};
+
+bool card_is(Env& e, int id, const std::string& status) {
+    return e.ui.cards.count(id) && e.ui.cards[id].card.status == status;
+}
+
+}  // namespace
+
+TEST(assistant_screen_record_then_do_stops_after_the_actions) {
+    Env e("rec_then");
+    FakeCapture cap;
+    cap.install();
+    std::string asked;
+    bool was_recording = false;
+    e.provider.handler = [&](const std::string&, const std::vector<agent::Message>& msgs, const std::vector<agent::ToolSpec>&,
+                             const std::atomic<bool>*) {
+        asked = msgs.back().content;
+        was_recording = cap.on.load();
+        agent::ChatResult r;
+        r.ok = true;
+        r.text = "Muted.";
+        return r;
+    };
+    auto a = e.make();
+    a->submit_text("Screen record then do mute the sound");
+    CHECK(wait_ui(e.ui, [&] { return a->idle() && card_is(e, 1, "Done"); }));
+    CHECK(asked == "mute the sound");
+    CHECK(was_recording);
+    CHECK(!cap.on.load());
+    CHECK(cap.log().size() == 2 && cap.log()[1] == "stop 7");
+    CHECK(e.ui.cards[1].card.detail == "Muted.\nvideo.mp4");
+}
+
+TEST(assistant_screen_record_stops_when_actions_fail_or_are_cancelled) {
+    Env e("rec_fail");
+    FakeCapture cap;
+    cap.install();
+    e.provider.handler = [](const std::string&, const std::vector<agent::Message>&, const std::vector<agent::ToolSpec>&,
+                            const std::atomic<bool>*) {
+        agent::ChatResult r;
+        r.error = "server exploded";
+        return r;
+    };
+    auto a = e.make();
+    a->submit_text("screen record then open the calculator");
+    CHECK(wait_ui(e.ui, [&] { return a->idle() && card_is(e, 1, "Something went wrong"); }));
+    CHECK(!cap.on.load());
+
+    e.provider.set_hold(true);
+    a->submit_text("screen record then open the calculator");
+    CHECK(wait_ui(e.ui, [&] { return e.provider.active_count() == 1; }));
+    CHECK(cap.on.load());
+    CHECK(!a->idle());
+    a->submit_text("Stop.");  // cancels the actions, and with them the recording
+    CHECK(wait_ui(e.ui, [&] { return a->idle() && card_is(e, 2, "Stopped"); }));
+    CHECK(!cap.on.load());
+    e.provider.set_hold(false);
+}
+
+TEST(assistant_recording_that_cannot_start_runs_no_actions) {
+    Env e("rec_nostart");
+    FakeCapture cap;
+    cap.fail = true;
+    cap.install();
+    auto a = e.make();
+    a->submit_text("screen record then lock the computer");
+    CHECK(wait_ui(e.ui, [&] { return a->idle() && card_is(e, 1, "Could not record"); }));
+    CHECK(e.provider.call_count() == 0);
+}
+
+TEST(assistant_recording_commands_need_no_ai_and_stop_ends_it) {
+    Env e("rec_local");
+    FakeCapture cap;
+    cap.install();
+    auto a = e.make();
+    a->submit_text("screen record");
+    CHECK(wait_ui(e.ui, [&] { return card_is(e, 1, "Recording"); }));
+    CHECK(cap.on.load());
+    a->submit_text("stop");  // nothing else is running: ends the recording
+    CHECK(wait_ui(e.ui, [&] { return card_is(e, 2, "Recording saved"); }));
+    CHECK(!cap.on.load());
+
+    a->submit_text("screen record");
+    CHECK(wait_ui(e.ui, [&] { return card_is(e, 3, "Recording"); }));
+    a->submit_text("stop recording");
+    CHECK(wait_ui(e.ui, [&] { return card_is(e, 4, "Recording saved"); }));
+    a->submit_text("take a screenshot");
+    CHECK(wait_ui(e.ui, [&] { return card_is(e, 5, "Screenshot saved"); }));
+    a->submit_text("open the last screenshot");
+    CHECK(wait_ui(e.ui, [&] { return card_is(e, 6, "Opened"); }));
+    CHECK(e.provider.call_count() == 0);
+
+    // Ended by the Stop button: a card of its own.
+    cap.notify({true, 7, "Recording saved", "button.mp4"});
+    CHECK(wait_ui(e.ui, [&] { return card_is(e, 7, "Recording saved"); }));
+
+    a->submit_text("screen record");
+    CHECK(wait_ui(e.ui, [&] { return card_is(e, 8, "Recording") && !a->idle(); }));
+    a->shutdown();
+    CHECK(!cap.on.load());
+    CHECK(cap.log().back() == "shutdown");
+}

@@ -148,6 +148,8 @@ def main():
         extra = [t for t in names if t not in required]
         if extra:
             fail("--tool list has unexpected tools %s" % extra)
+        if set(names) & {"screenshot", "screen_record"}:  # screen capture is part of the Windows app only
+            fail("--tool list offers screen capture in the portable CLI")
         print("E2E tool list ok: %d tools" % len(names))
 
         # 2. --ask through the agent loop with the fake provider

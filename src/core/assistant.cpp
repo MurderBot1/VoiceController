@@ -23,6 +23,7 @@
 #include "core/services.h"
 #include "core/stop_command.h"
 #include "platform/process.h"
+#include "tools/capture_command.h"
 #include "tools/mcp.h"
 #include "tools/plugins.h"
 #include "tools/registry.h"
@@ -104,6 +105,9 @@ struct Assistant::Impl {
             for (auto& [file, why] : rep.errors) log("plugin tool rejected (%s): %s", file.c_str(), why.c_str());
         }
         push_hotkey_bindings();
+        // A recording that ends by itself (Stop button, time limit) says on a card of its own where the file is.
+        if (svc.capture.set_notify)
+            svc.capture.set_notify([this](const tools::capture::Outcome& o) { ui.post([this, o] { show_capture(o); }); });
     }
 
     // ---- lifecycle
@@ -164,6 +168,8 @@ struct Assistant::Impl {
         if (shut_down) return;
         shut_down = true;
         quitting = true;
+        if (svc.capture.set_notify) svc.capture.set_notify({});
+        if (svc.capture.shutdown) svc.capture.shutdown();  // finishes the video file (quit, update, sign-out)
         tools::timers::stop();
 #ifdef _WIN32
         teach::win::shutdown();  // discards a recording in progress
@@ -472,8 +478,27 @@ struct Assistant::Impl {
         std::string quoted = "“" + text + "”";
         // "Stop" while something is running (or right after interrupting an answer) halts it instead of asking the AI.
         // With nothing running it is an ordinary request. (`workers` includes this thread.)
-        if (is_stop_command(text) && (interrupted_speech || workers.load() > 1)) {
-            ui.post([this, s, id, is_reply] { stop_all(id, is_reply); });
+        // A screen recording: a bare "stop" ends it only when there is nothing else to stop ("stop everything" ends both).
+        if (is_stop_command(text)) {
+            const bool busy = interrupted_speech || workers.load() > 1;
+            if (recording() && (!busy || is_stop_everything(text))) {
+                const auto stopped = svc.capture.stop(0);
+                if (busy) ui.post([this, s, id, is_reply, stopped] { stop_all(id, is_reply); show_capture(stopped); });
+                else finish_capture(s, text, stopped);
+                return;
+            }
+            if (busy) {
+                ui.post([this, s, id, is_reply] { stop_all(id, is_reply); });
+                return;
+            }
+        }
+        // Screen capture commands are recognised here rather than left to the model, so that "screen record then do ..."
+        // always stops the recording again.
+        using Capture = tools::capture::Command;
+        Capture capture = svc.capture.record ? tools::capture::parse_command(text) : Capture{};
+        if (capture.kind == Capture::Kind::Stop && !recording()) capture = {};  // perhaps "stop watching what I do"
+        if (capture.kind != Capture::Kind::None && capture.then.empty()) {
+            run_capture(s, text, quoted, capture);
             return;
         }
         ui.post([this, s, id, quoted] {
@@ -516,12 +541,29 @@ struct Assistant::Impl {
         };
         hooks.confirm = [this, id](const std::string& what) { return confirm_action(id, what); };
 
+        // "... then do ...": capture first, run the actions like any request, and always end a recording afterwards.
+        std::string request = text, captured;
+        RecordingGuard guard{svc.capture.stop, 0};
+        if (capture.kind != Capture::Kind::None) {
+            const auto first = start_capture(s, quoted, capture);
+            if (!first.ok) {
+                finish_capture(s, text, first);
+                return;
+            }
+            guard.id = first.id;
+            captured = first.message;
+            request = capture.then;
+        }
+
         agent::RunContext ctx = s->ctx;
         ctx.skills_text = skills::prompt_section(skills::load()) + memory::prompt_section() + routines::prompt_section();
         ctx.send_images_to_cloud = cfg.send_screenshots_to_cloud;
         ctx.select_tools = cfg.select_tools;
+        if (!captured.empty())
+            ctx.skills_text += "Already done for this request: " + captured + ".\n" +
+                               (guard.id ? "The recording stops by itself when you finish; do not stop it.\n" : "");
         s->agent->set_max_steps(cfg.max_tool_steps);
-        auto result = s->agent->run(*provider, text, ctx, hooks);
+        auto result = s->agent->run(*provider, request, ctx, hooks);
 
         if (!result.ok && result.rate_limited && cfg.fallback_to_local && cfg.provider != "ollama" && !s->cancel) {
             log("rate limited by %s; falling back to local Ollama (%s)", cfg.provider.c_str(), cfg.local_model.c_str());
@@ -531,11 +573,19 @@ struct Assistant::Impl {
             std::unique_ptr<agent::Provider> local;
             if (svc.make_provider) local = svc.make_provider("ollama", cfg.local_base_url, cfg.local_model, "");
             if (local) {
-                result = s->agent->run(*local, text, ctx, hooks);
+                result = s->agent->run(*local, request, ctx, hooks);
                 entry.provider = "ollama";
                 entry.model = cfg.local_model;
             }
         }
+
+        if (guard.id) {
+            // Leave the outcome of the last action on screen for a moment before the video ends.
+            for (int i = 0; i < 15 && !s->cancel && !quitting; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            const auto stopped = guard.stop_now();
+            captured = stopped.ok ? stopped.message : std::string();  // empty: already stopped some other way
+        }
+        const std::string saved = captured.empty() ? std::string() : "\n" + captured;
 
         if (result.error != "cancelled") {  // remember the exchange for the Conversations screen
             entry.duration_ms = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -548,10 +598,10 @@ struct Assistant::Impl {
         }
 
         if (!result.ok && result.error == "cancelled") {  // stopped by voice (a dismissed card is already gone)
-            ui.post([this, id, quoted] { session_card(id, CardKind::Info, "Stopped", quoted); });
+            ui.post([this, id, quoted, saved] { session_card(id, CardKind::Info, "Stopped", quoted, saved); });
         }
         if (result.ok) {
-            std::string ans = result.answer;
+            std::string ans = result.answer + saved;
             ui.post([this, s, id, quoted, ans] {
                 if (!sessions.count(id)) return;
                 s->messages++;
@@ -560,7 +610,7 @@ struct Assistant::Impl {
             });
             if (cfg.tts_enabled && !s->cancel) speak(result.answer, s);
         } else if (result.error != "cancelled") {
-            std::string err = result.error;
+            std::string err = result.error + saved;
             std::string head = result.rate_limited ? "Rate limit reached - try again shortly" : "Something went wrong";
             ui.post([this, s, id, quoted, err, head] {
                 if (!sessions.count(id)) return;
@@ -568,6 +618,70 @@ struct Assistant::Impl {
                 session_card(id, CardKind::Error, head, quoted, err);
             });
         }
+    }
+
+    // ---- screen capture
+
+    // Ends the recording this request started, however the request ends.
+    struct RecordingGuard {
+        std::function<tools::capture::Outcome(int)> stop;
+        int id = 0;
+        tools::capture::Outcome stop_now() {
+            const int i = std::exchange(id, 0);
+            return i && stop ? stop(i) : tools::capture::Outcome{};
+        }
+        ~RecordingGuard() { stop_now(); }
+    };
+
+    bool recording() const { return svc.capture.recording && svc.capture.recording(); }
+
+    // Worker thread: screenshot or start of a recording.
+    tools::capture::Outcome start_capture(const std::shared_ptr<Session>& s, const std::string& quoted,
+                                          const tools::capture::Command& c) {
+        const int id = s->id;
+        ui.post([this, id, quoted] { session_card(id, CardKind::Running, "Running", quoted, "Capturing the screen"); });
+        const bool record = c.kind == tools::capture::Command::Kind::Record;
+        auto out = record ? svc.capture.record(c.args, &s->cancel) : svc.capture.screenshot(c.args, &s->cancel);
+        log("%s: %s", record ? "screen recording" : "screenshot", out.ok ? "started/saved" : out.message.c_str());
+        return out;
+    }
+
+    // Worker thread: a capture command without "then do ...".
+    void run_capture(const std::shared_ptr<Session>& s, const std::string& text, const std::string& quoted,
+                     const tools::capture::Command& c) {
+        using Kind = tools::capture::Command::Kind;
+        if (c.kind == Kind::Stop) finish_capture(s, text, svc.capture.stop(0));
+        else if (c.kind == Kind::OpenLast) finish_capture(s, text, svc.capture.open_last(c.args.value("kind", "any")));
+        else finish_capture(s, text, start_capture(s, quoted, c));
+    }
+
+    // Worker thread: the card (and history entry) of a request that was only a capture command. Nothing is spoken, which
+    // would end up in the recording.
+    void finish_capture(const std::shared_ptr<Session>& s, const std::string& text, const tools::capture::Outcome& o) {
+        history::Entry entry;
+        entry.transcript = text;
+        entry.answer = o.ok ? o.message : "";
+        entry.error = o.ok ? "" : o.message;
+        history::add(entry);
+        ui.post([this, s, text, o] {
+            if (svc.host.history_changed) svc.host.history_changed();
+            if (!sessions.count(s->id)) return;
+            s->last_transcript = "\xe2\x80\x9c" + text + "\xe2\x80\x9d";
+            s->last_answer = o.message;
+            s->messages++;
+            session_card(s->id, o.ok ? CardKind::Done : CardKind::Error, o.title, s->last_transcript, o.message);
+        });
+    }
+
+    // UI thread: news of a recording that no conversation is waiting for.
+    void show_capture(const tools::capture::Outcome& o) {
+        if (quitting) return;
+        Card c;
+        c.id = ++next_session_id;  // never a conversation's id
+        c.kind = o.ok ? CardKind::Done : CardKind::Error;
+        c.status = o.title;
+        c.detail = o.message;
+        ui.show_card(c);
     }
 
     void speak(const std::string& text, const std::shared_ptr<Session>& s) {
@@ -780,7 +894,7 @@ struct Assistant::Impl {
     float mic_level() const { return audio_source ? audio_source->level() : 0.f; }
 
     bool idle() const {
-        return workers.load() == 0 && !(audio_source && audio_source->recording()) &&
+        return workers.load() == 0 && !recording() && !(audio_source && audio_source->recording()) &&
                !(audio_sink && audio_sink->playing());
     }
 
