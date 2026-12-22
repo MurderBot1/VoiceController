@@ -14,5 +14,12 @@ void register_skill_tools(Registry&);
 void register_browser_tools(Registry&);
 void register_browser_tools_unix(Registry&);  // macOS/Linux browser tools (A12 browser-unix)
 void register_create_tool(Registry&);
+// Windows only.
+void register_file_manage_tools(Registry&);
+void register_device_tools(Registry&);
+void register_process_tools(Registry&);
+std::string clean_console_output(const std::string& raw);  // strips progress spinners (winget)
+bool is_valid_package_id(const std::string& id);
+bool is_critical_process(const std::string& name);  // Windows processes end_process refuses
 bool is_readonly_powershell(const std::string& cmd);
 }  // namespace vc::tools

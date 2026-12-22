@@ -397,6 +397,11 @@ The settings window now has a left sidebar with **Settings**, **Skills** and **C
 ### Browser tools (Windows UI Automation)
 `src/tools/browser.cpp`: six tools that drive the user's real browser (Chrome, Edge, Firefox, Brave, Opera, Vivaldi...) with no extension or debug port: `browser_snapshot` (numbered visible links/buttons/text boxes/checkboxes of the page, plus title and URL), `browser_click`, `browser_type`, `browser_navigate`, `browser_get_text`, `browser_tabs`. All are moderate tier (shown on the HUD card). Safety: click/type/tabs refuse to act if a different browser window is in front than the one snapshotted; password fields are never typed into; navigate allows only http/https. Click/type by text take a snapshot automatically. Verified against an isolated Edge window (throwaway profile): click, type (page received input events), checkbox, navigate, get_text, tabs, link click.
 
+### File and system tools (Windows only)
+- **Files** (`src/tools/file_ops.*`, `file_manage.cpp`): `create_folder`, `move_files`, `copy_files`, `rename_file`, `zip_files`, `unzip_file` (bsdtar from System32), `open_path`, `delete_to_recycle_bin`, `organize_folder`. Nothing overwrites. Windows/Program Files are not written to; drive roots and user folders cannot be moved or deleted. Deleting aborts if the shell would delete permanently. Confirmation: delete, applying an organise, moves/copies of more than one file or a folder, opening or creating runnable files.
+- **System** (`device_tools.cpp`, `process_tools.cpp`, `timers.*`): brightness (DDC/CI, WMI for laptop panels), Wi-Fi/Bluetooth (WinRT radios), audio output switch and per-app volume, dark mode, power, process list/end, timers/reminders (in memory, lost on restart), winget search/list/install/update. Confirmation: end process, power, radio off, install/update.
+- Switching the default audio device uses the undocumented `IPolicyConfig` COM interface (no public API exists); the result is read back and reported as an error if it did not take.
+
 ---
 
 ## 14. Cross-platform release (macOS / Linux + Windows rebinding) — as built
