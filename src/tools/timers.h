@@ -1,21 +1,33 @@
 #pragma once
-// In-memory timers and reminders (Windows). They live as long as the app does.
+// Timers and reminders, kept in <app data>/timers.json so they survive restarts and updates. Nothing goes off until
+// start(); whatever fell due while the app was not running is then reported as missed.
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
 
+#include "tools/timer_logic.h"
+
 namespace vc::tools::timers {
 
-struct Info {
-    int id = 0;
-    long long seconds_left = 0;
-    std::string message;
-};
+// Called on the timer thread for each alert. Must not call back into this module.
+using Notify = std::function<void(const Alert&)>;
 
-// How a due timer is announced (called on the timer thread). Null restores the default message box.
-void set_notifier(std::function<void(const std::string& title, const std::string& text)> notify);
-int add(long long milliseconds, const std::string& message);
+void start(Notify notify);
+void stop();  // nothing goes off (and no callback runs) once this returns; the reminders stay saved
+
+struct Added {
+    Entry entry;       // id 0 = not added
+    std::string error;  // why it was not added
+};
+// `e.id` is assigned here. A new entry is saved before this returns.
+Added add(Entry e);
+// Repeats a reminder that has gone off, `seconds` from now. id 0 = the latest one.
+Added snooze(int id, long long seconds);
 bool cancel(int id);
-std::vector<Info> list();
+std::vector<Entry> list();  // soonest first
+
+long long now_ms();
+void set_storage_path_for_tests(const std::filesystem::path& p);  // also forgets what was loaded
 
 }  // namespace vc::tools::timers
