@@ -414,6 +414,9 @@ The settings window now has a left sidebar with **Settings**, **Skills** and **C
 ### Desktop app control (Windows UI Automation)
 `src/tools/app_control.cpp` (helpers shared with the browser tools in `src/tools/uia_common.*`, decisions in `app_logic.h`): `app_snapshot`, `app_click` (click/double/right, by number, name or x,y), `app_drag`, `app_type`, `app_get_text`, `wait_for_window`. Actions are refused unless the snapshotted window is still in front, and always for elevated windows, VoiceController's own windows and password fields. `app_click`/`app_drag`/`app_type` are confirm tier with auto-approval for harmless targets; delete/send/install-style controls (English labels), a dialog's Yes/OK about such things, unnamed coordinate targets, Enter outside search boxes, typing into terminals and replacing large text ask first.
 
+### Window placement and layouts (Windows only)
+`src/tools/window_layouts.*` (pure logic in `window_layout_logic.h`): `list_monitors`, `move_window` (monitor, half, quarter, centre, maximized), `save_layout`, `apply_layout`, `list_layouts`, `delete_layout` (confirm). Layouts are stored in `<app data>/layouts.json` as fractions of each monitor's work area; windows are matched by program, then title. Minimized windows are not saved, and applying a layout starts no programs. `apply_layout` is safe tier, so triggered routines can run it.
+
 **Long runs and stopping:** default 15 tool rounds (max 30; a stored old default of 5 is migrated once). Saying "stop" / "cancel" while a conversation is running cancels all of them; closing a card cancels that one. Tools can poll `tools::cancel_requested()`.
 
 ---
