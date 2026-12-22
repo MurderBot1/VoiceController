@@ -5,6 +5,7 @@
 #include <mmdeviceapi.h>
 #include <physicalmonitorenumerationapi.h>
 #include <powrprof.h>
+#include <wbemidl.h>
 #include <wrl/client.h>
 // Must follow mmdeviceapi.h.
 #include <functiondiscoverykeys_devpkey.h>
@@ -17,7 +18,6 @@
 #include <cmath>
 #include <thread>
 
-#include "platform/process.h"
 #include "tools/builtin.h"
 #include "tools/win_util.h"
 #include "util.h"
@@ -38,6 +38,19 @@ struct Com {
 };
 
 // ---- brightness -----------------------------------------------------------------------------------------------
+
+// A BSTR or VARIANT that frees itself.
+struct Bstr {
+    BSTR s;
+    explicit Bstr(const wchar_t* t) : s(SysAllocString(t)) {}
+    ~Bstr() { SysFreeString(s); }
+    operator BSTR() const { return s; }
+};
+struct Variant {
+    VARIANT v;
+    Variant() { VariantInit(&v); }
+    ~Variant() { VariantClear(&v); }
+};
 
 struct Monitor {
     PHYSICAL_MONITOR pm;
@@ -70,19 +83,55 @@ void destroy(std::vector<Monitor>& v) {
     for (auto& m : v) DestroyPhysicalMonitor(m.pm.hPhysicalMonitor);
 }
 
-// Built-in laptop panels are driven through WMI. `script` is fixed text plus integers only.
-bool wmi_brightness(const std::string& script, int& value) {
-    platform::ProcessOptions o;
-    o.timeout_ms = 15000;
-    auto r = platform::run_process({"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop';" + script}, o);
-    if (!r.started || r.exit_code != 0) return false;
-    std::string s = trim(r.output);
-    if (s.empty() || !isdigit((unsigned char)s[0])) return false;
-    value = std::atoi(s.c_str());
-    return true;
+// Built-in laptop panels are driven through WMI (root\wmi). Reads the panel's brightness into `value`, or with
+// want >= 0 sets it.
+bool wmi_brightness(int want, int& value) {
+    bool ok = false;
+    std::thread([&] {  // own apartment: the caller's thread may be in either kind
+        Com com;
+        if (!com.ok) return;
+        ComPtr<IWbemLocator> locator;
+        ComPtr<IWbemServices> services;
+        if (FAILED(CoCreateInstance(__uuidof(WbemLocator), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&locator))) ||
+            FAILED(locator->ConnectServer(Bstr(L"ROOT\\WMI"), nullptr, nullptr, nullptr, WBEM_FLAG_CONNECT_USE_MAX_WAIT, nullptr,
+                                          nullptr, &services)) ||
+            FAILED(CoSetProxyBlanket(services.Get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
+                                     RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE)))
+            return;
+        const wchar_t* cls = want < 0 ? L"WmiMonitorBrightness" : L"WmiMonitorBrightnessMethods";
+        ComPtr<IEnumWbemClassObject> instances;
+        ComPtr<IWbemClassObject> first;
+        ULONG got = 0;
+        if (FAILED(services->CreateInstanceEnum(Bstr(cls), WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &instances)) ||
+            FAILED(instances->Next(10000, 1, &first, &got)) || !got)
+            return;  // a desktop PC has no instance
+        Variant v;
+        if (want < 0) {
+            if (SUCCEEDED(first->Get(L"CurrentBrightness", 0, &v.v, nullptr, nullptr)) && SUCCEEDED(VariantChangeType(&v.v, &v.v, 0, VT_I4))) {
+                value = v.v.lVal;
+                ok = true;
+            }
+            return;
+        }
+        Variant path, timeout, level;
+        ComPtr<IWbemClassObject> methods, signature, in;
+        if (FAILED(first->Get(L"__PATH", 0, &path.v, nullptr, nullptr)) || path.v.vt != VT_BSTR ||
+            FAILED(services->GetObject(Bstr(cls), 0, nullptr, &methods, nullptr)) ||
+            FAILED(methods->GetMethod(L"WmiSetBrightness", 0, &signature, nullptr)) || FAILED(signature->SpawnInstance(0, &in)))
+            return;
+        timeout.v.vt = VT_I4;  // uint32 travels as VT_I4
+        timeout.v.lVal = 0;
+        level.v.vt = VT_UI1;
+        level.v.bVal = static_cast<BYTE>(want);
+        if (FAILED(in->Put(L"Timeout", 0, &timeout.v, 0)) || FAILED(in->Put(L"Brightness", 0, &level.v, 0)) ||
+            FAILED(services->ExecMethod(path.v.bstrVal, Bstr(L"WmiSetBrightness"), 0, nullptr, in.Get(), nullptr, nullptr)))
+            return;
+        value = want;
+        ok = true;
+    }).join();
+    return ok;
 }
 
-const char* kWmiRead = "(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness | Select-Object -First 1).CurrentBrightness";
 const char* kNoBrightness = "Error: no display here allows brightness control (on a desktop monitor, enable DDC/CI in its on-screen menu)";
 
 int percent_of(const Monitor& m) { return (int)std::lround(100.0 * (m.cur - m.min) / (m.max - m.min)); }
@@ -95,7 +144,7 @@ std::string brightness(const json& a) {
     };
     auto monitors = ddc_monitors();
     int panel = 0;
-    const bool has_panel = wmi_brightness(kWmiRead, panel);
+    const bool has_panel = wmi_brightness(-1, panel);
     if (monitors.empty() && !has_panel) return kNoBrightness;
     std::string out;
     for (size_t i = 0; i < monitors.size(); ++i) {
@@ -112,12 +161,8 @@ std::string brightness(const json& a) {
     if (has_panel) {
         if (has_level || has_delta) {
             const int want = target(panel);
-            int ignored = 0;
-            if (wmi_brightness("$m = Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods | Select-Object -First 1;"
-                               "$null = Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{Timeout=[uint32]0;Brightness=[byte]" +
-                                   std::to_string(want) + "}; " + std::to_string(want),
-                               ignored))
-                panel = want;
+            int set = 0;
+            if (wmi_brightness(want, set)) panel = want;
             else out += "(the built-in screen rejected the change) ";
         }
         out += "Built-in screen brightness " + std::to_string(panel) + "%.";

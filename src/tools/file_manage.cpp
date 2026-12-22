@@ -8,10 +8,11 @@
 
 #include <thread>
 
-#include "platform/process.h"
 #include "tools/builtin.h"
+#include "tools/cancel.h"
 #include "tools/file_ops.h"
 #include "tools/win_util.h"
+#include "tools/zip_archive.h"
 #include "util.h"
 
 using Microsoft::WRL::ComPtr;
@@ -175,23 +176,6 @@ std::string recycle(const std::vector<fs::path>& paths) {
 
 // ---- zip ------------------------------------------------------------------------------------------------------
 
-std::string tar_exe() {
-    wchar_t dir[MAX_PATH] = {};
-    GetSystemDirectoryW(dir, MAX_PATH);
-    return show(fs::path(dir) / L"tar.exe");  // bsdtar, ships with Windows 10 1803+
-}
-
-std::string run_tar(std::vector<std::string> args) {
-    args.insert(args.begin(), tar_exe());
-    platform::ProcessOptions o;
-    o.timeout_ms = 10 * 60 * 1000;
-    o.max_output = 800;
-    auto r = platform::run_process(args, o);
-    if (!r.started) return "tar.exe is not available";
-    if (r.timed_out) return "timed out";
-    return r.exit_code == 0 ? "" : (r.output.empty() ? "tar failed" : r.output);
-}
-
 std::string zip_files(const json& a) {
     std::vector<fs::path> sources;
     std::string error;
@@ -215,16 +199,7 @@ std::string zip_files(const json& a) {
     if (fileops::in_system_area(dest)) return "Error: writing into Windows or Program Files is not allowed";
     for (const auto& s : sources)
         if (fs::is_directory(s, ec) && fileops::is_inside(dest, s)) return "Error: the zip cannot be inside a folder being zipped";
-    std::vector<std::string> args = {"-a", "-c", "-f", show(dest)};
-    for (const auto& s : sources) {
-        args.push_back("-C");
-        args.push_back(show(s.parent_path()));
-        args.push_back("./" + show(s.filename()));  // "./" so a name starting with - or @ is not read as an option
-    }
-    if (auto e = run_tar(args); !e.empty()) {
-        fs::remove(dest, ec);  // the partial archive we just created
-        return "Error: zipping failed: " + e;
-    }
+    if (auto e = zip::create(sources, dest, t_cancel); !e.empty()) return "Error: zipping failed: " + e;
     return "Created " + show(dest);
 }
 
@@ -246,10 +221,7 @@ std::string unzip_file(const json& a) {
     }
     if (fileops::in_system_area(dest)) return "Error: writing into Windows or Program Files is not allowed";
     if (fileops::is_risky_destination(dest)) return "Error: archives are not extracted into the Startup folder";
-    fs::create_directories(dest, ec);
-    if (ec) return "Error: cannot create " + show(dest);
-    // bsdtar refuses absolute paths and ".." entries by default, so nothing lands outside `dest`.
-    if (auto e = run_tar({"-x", "-f", show(zip), "-C", show(dest)}); !e.empty()) return "Error: unzipping failed: " + e;
+    if (auto e = zip::extract(zip, dest, {}, t_cancel); !e.empty()) return "Error: unzipping failed: " + e;
     return "Extracted to " + show(dest);
 }
 
@@ -305,7 +277,7 @@ void register_file_manage_tools(Registry& r) {
                          {"sources"}),
            Tier::Moderate, zip_files, nullptr});
 
-    r.add({"unzip_file", "Extract a .zip (or .tar, .7z) into a new folder. Never overwrites.",
+    r.add({"unzip_file", "Extract a .zip into a new folder. Never overwrites.",
            schema_object({{"archive", prop_string(where)}, {"destination", prop_string("Optional new or empty folder; default: named after the archive")}},
                          {"archive"}),
            Tier::Moderate, unzip_file, nullptr});

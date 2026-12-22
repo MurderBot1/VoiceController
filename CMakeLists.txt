@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 
 # Version is injected by CI (-DVC_VERSION=0.1.<run>); local builds use 0.0.0 (dev, never auto-updates).
 set(VC_VERSION "0.0.0" CACHE STRING "Application version (MAJOR.MINOR.PATCH)")
-project(VoiceController VERSION ${VC_VERSION} LANGUAGES CXX)
+project(VoiceController VERSION ${VC_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,6 +23,12 @@ FetchContent_Declare(sherpa
 FetchContent_MakeAvailable(sherpa)
 endif()
 
+include(cmake/libgit2.cmake)
+if(WIN32)
+include(cmake/miniz.cmake)
+include(cmake/winget.cmake)
+endif()
+
 configure_file(src/version.h.in ${CMAKE_BINARY_DIR}/generated/version.h @ONLY)
 
 if(WIN32)
@@ -36,6 +42,9 @@ list(FILTER VC_SOURCES EXCLUDE REGEX "src/(qt|mac|linux|posix)/")
 # Everything except main.cpp lives in a library so tests can link it.
 add_library(vc_core STATIC ${VC_SOURCES})
 target_include_directories(vc_core PUBLIC src ${CMAKE_BINARY_DIR}/generated ${sherpa_SOURCE_DIR}/include)
+target_include_directories(vc_core SYSTEM PRIVATE ${VC_WINGET_GEN})
+target_link_libraries(vc_core PUBLIC vc_libgit2 vc_miniz wbemuuid windowsapp)
+target_sources(vc_core INTERFACE ${CMAKE_BINARY_DIR}/generated/winget_metadata.rc)  # into the exes that link it
 target_compile_definitions(vc_core PUBLIC SHERPA_ONNX_BUILD_SHARED_LIBS UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(vc_core PUBLIC nlohmann_json::nlohmann_json
     user32 shell32 gdi32 ole32 oleaut32 advapi32 winhttp bcrypt d2d1 dwrite dxgi
@@ -60,6 +69,7 @@ if(WIN32)
 file(GLOB VC_TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp tests/core/*.cpp)
 add_executable(vc_tests ${VC_TEST_SOURCES})
 target_link_libraries(vc_tests PRIVATE vc_core)
+target_compile_definitions(vc_tests PRIVATE VC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME vc_tests COMMAND vc_tests)
 endif()
 
@@ -81,7 +91,7 @@ set(VC_PORTABLE_SOURCES
     src/tools/memory_tools.cpp src/tools/routine_tools.cpp
     src/tools/mcp_client.cpp src/tools/mcp.cpp
     src/tools/timer_logic.cpp src/tools/timers.cpp
-    src/tools/dev_projects.cpp src/tools/dev_tools.cpp
+    src/tools/dev_projects.cpp src/tools/dev_tools.cpp src/tools/dev_git.cpp src/tools/dev_github.cpp
     src/tools/capture_command.cpp)
 file(GLOB VC_PORTABLE_PLATFORM CONFIGURE_DEPENDS src/platform/*.cpp)   # process.cpp, sysinfo.cpp, ...
 list(APPEND VC_PORTABLE_SOURCES ${VC_PORTABLE_PLATFORM})
@@ -100,7 +110,7 @@ if(WIN32)
 endif()
 add_library(vc_portable_core STATIC ${VC_PORTABLE_EXCLUDE} ${VC_PORTABLE_SOURCES})
 target_include_directories(vc_portable_core PUBLIC src ${CMAKE_BINARY_DIR}/generated)
-target_link_libraries(vc_portable_core PUBLIC nlohmann_json::nlohmann_json)
+target_link_libraries(vc_portable_core PUBLIC nlohmann_json::nlohmann_json vc_libgit2)
 if(WIN32)
     target_compile_definitions(vc_portable_core PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
     target_link_libraries(vc_portable_core PUBLIC user32 shell32 ole32 advapi32 winhttp bcrypt)

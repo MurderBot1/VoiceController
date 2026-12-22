@@ -1,5 +1,6 @@
 // File and system tools (Windows). Only scratch files and a child process started here are touched.
 #include <windows.h>
+#include <miniz.h>
 
 #include <chrono>
 #include <filesystem>
@@ -10,6 +11,7 @@
 #include "tools/builtin.h"
 #include "tools/file_ops.h"
 #include "tools/registry.h"
+#include "tools/zip_archive.h"
 #include "util.h"
 
 using namespace vc;
@@ -155,6 +157,75 @@ TEST(zip_and_unzip_roundtrip) {
     fs::remove_all(d);
 }
 
+namespace {
+// A zip holding exactly these entry names (names a normal zipper would refuse to write).
+fs::path make_zip(const fs::path& at, const std::vector<std::pair<std::string, std::string>>& entries) {
+    mz_zip_archive z{};
+    CHECK(mz_zip_writer_init_heap(&z, 0, 0));
+    for (auto& [name, body] : entries)
+        CHECK(mz_zip_writer_add_mem(&z, name.c_str(), body.data(), body.size(), MZ_BEST_COMPRESSION));
+    void* data = nullptr;
+    size_t size = 0;
+    CHECK(mz_zip_writer_finalize_heap_archive(&z, &data, &size));
+    std::ofstream(at, std::ios::binary).write(static_cast<const char*>(data), (std::streamsize)size);
+    mz_free(data);
+    mz_zip_writer_end(&z);
+    return at;
+}
+}  // namespace
+
+namespace zip = vc::zip;
+
+TEST(zip_entry_names) {
+    for (const wchar_t* ok : {L"a.txt", L"dir/", L"dir/sub/b", L"..a", L"com10", L"console.txt"}) CHECK(zip::safe_entry_name(ok));
+    for (const wchar_t* bad : {L"", L"/etc/x", L"../x", L"a/../../x", L"a/..", L".", L"C:/x", L"a:stream", L"CON", L"nul.txt",
+                               L"a/com1.log", L"trail.", L"trail ", L"a//b", L"a\\b", L"q?", L".. /x"})
+        CHECK(!zip::safe_entry_name(bad));
+}
+
+TEST(zip_refuses_unsafe_archives_and_writes_nothing) {
+    fs::path d = scratch(L"zipbad");
+    const fs::path out = d / "out";
+    for (const char* name : {"../escape.txt", "..\\escape.txt", "ok/../../escape.txt", "c:\\escape.txt"}) {
+        fs::path z = make_zip(d / "bad.zip", {{"fine.txt", "1"}, {name, "2"}});
+        CHECK(zip::extract(z, out).find("not safe") != std::string::npos);
+        CHECK(!fs::exists(out) && !fs::exists(d / "escape.txt"));
+        fs::remove(z);
+    }
+    fs::path twice = make_zip(d / "twice.zip", {{"a.txt", "1"}, {"A.TXT", "2"}});
+    CHECK(zip::extract(twice, out).find("twice") != std::string::npos && !fs::exists(out));
+
+    fs::path bomb = make_zip(d / "bomb.zip", {{"zeros", std::string(4 << 20, '\0')}});
+    zip::Limits strict;
+    strict.ratio_floor_bytes = 1 << 20;
+    CHECK(zip::extract(bomb, out, strict).find("bomb") != std::string::npos && !fs::exists(out));
+    zip::Limits small;
+    small.max_total_bytes = 1 << 20;
+    CHECK(!zip::extract(bomb, out, small).empty() && !fs::exists(out));
+    zip::Limits few;
+    few.max_entries = 1;
+    CHECK(!zip::extract(twice, out, few).empty() && !fs::exists(out));
+
+    // A failure part-way takes away only what was unpacked.
+    fs::path clash = make_zip(d / "clash.zip", {{"x/first.txt", "1"}, {"n", "2"}, {"n/inside.txt", "3"}});
+    fs::create_directory(out);
+    CHECK(!zip::extract(clash, out).empty());
+    CHECK(fs::exists(out) && fs::is_empty(out));
+    put(out / "keep.txt", "mine");
+    CHECK(zip::extract(bomb, out).find("not an empty folder") != std::string::npos);
+    CHECK(slurp(out / "keep.txt") == "mine");
+
+    // Creating never replaces a file.
+    put(d / "taken.zip", "mine");
+    CHECK(!zip::create({out}, d / "taken.zip").empty());
+    CHECK(slurp(d / "taken.zip") == "mine");
+    CHECK(zip::create({out}, d / "new.zip").empty());
+    CHECK(zip::extract(d / "new.zip", d / "again").empty() && slurp(d / "again" / "out" / "keep.txt") == "mine");
+    put(d / "junk.zip", "not a zip");
+    CHECK(!zip::extract(d / "junk.zip", d / "nothing").empty());
+    fs::remove_all(d);
+}
+
 TEST(processes_and_winget_validation) {
     // End only a child we started ourselves.
     wchar_t cmd[] = L"ping.exe -n 60 127.0.0.1";
@@ -175,7 +246,6 @@ TEST(processes_and_winget_validation) {
     CHECK(!tools::is_valid_package_id("--all"));
     CHECK(!tools::is_valid_package_id("a b"));
     CHECK(!tools::is_valid_package_id("x\" & calc"));
-    CHECK(tools::clean_console_output("   -\r   \\\r  \r\nName Id\r\n  50%\r100% done\n") == "Name Id\n100% done");
 }
 
 TEST(timer_tools_reject_bad_arguments) {
