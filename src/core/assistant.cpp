@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -25,9 +26,7 @@
 #include "tools/mcp.h"
 #include "tools/plugins.h"
 #include "tools/registry.h"
-#ifdef _WIN32
 #include "tools/timers.h"
-#endif
 #include "util.h"
 #include "version.h"
 
@@ -96,11 +95,6 @@ struct Assistant::Impl {
         if (svc.make_hotkeys) hotkeys = svc.make_hotkeys();
         tools::register_builtin_tools(registry);
         if (svc.make_typist) typist = svc.make_typist(registry);
-#ifdef _WIN32
-        tools::timers::set_notifier([this](const std::string& title, const std::string& text) {
-            ui.post([this, title, text] { ui.toast(CardKind::Info, title, text, 60); });
-        });
-#endif
         {   // plugin tools: JSON manifests in the tools folder (see docs/PLUGIN_TOOLS.md)
             auto rep = plugins::load_into(registry);
             for (auto& n : rep.loaded) log("plugin tool loaded: %s", n.c_str());
@@ -130,6 +124,9 @@ struct Assistant::Impl {
 
         start_hotkeys();
         start_routine_triggers();
+#ifdef _WIN32  // the timer tools exist on Windows only
+        tools::timers::start([this](const tools::timers::Alert& a) { ui.post([this, a] { show_alert(a); }); });
+#endif
         mcp.reload();  // MCP servers from mcp.json connect in the background
 
         bool components = provision && provision->pack_installed(Backend::Cpu) && provision->stt_installed() &&
@@ -164,9 +161,7 @@ struct Assistant::Impl {
         if (shut_down) return;
         shut_down = true;
         quitting = true;
-#ifdef _WIN32
-        tools::timers::set_notifier(nullptr);
-#endif
+        tools::timers::stop();
         mcp.stop();
         if (hotkeys) hotkeys->stop();
         scheduler.reset();
@@ -174,6 +169,7 @@ struct Assistant::Impl {
         if (audio_source && audio_source->recording()) audio_source->stop();
         if (init_thread.joinable()) init_thread.join();
         for (auto& [id, s] : sessions) s->cancel = true;
+        for (auto& [id, cancel] : alerts) *cancel = true;
         for (int i = 0; i < 100 && workers > 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
 
@@ -426,6 +422,11 @@ struct Assistant::Impl {
             if (speaking_id == card_id && audio_sink) audio_sink->stop();  // stop its voice right away
             sessions.erase(it);
         }
+        if (auto alert = alerts.find(card_id); alert != alerts.end()) {
+            *alert->second = true;
+            if (speaking_session.load() == card_id && audio_sink) audio_sink->stop();
+            alerts.erase(alert);
+        }
         ui.remove_card(card_id);
         if (ui.selected_card() == card_id) set_selected_card(0);
     }
@@ -437,6 +438,7 @@ struct Assistant::Impl {
             s->cancel = true;
             session_card(id, CardKind::Info, "Stopped", s->last_transcript);
         }
+        for (auto& [id, cancel] : alerts) *cancel = true;
         if (audio_sink) audio_sink->stop();
         log("stop command: cancelled running conversations");
         auto it = sessions.find(stop_id);
@@ -576,6 +578,57 @@ struct Assistant::Impl {
         audio_sink->play(audio, rate, &s->cancel);  // ends early if the card is dismissed
         speaking_session = 0;
         log("TTS playback ended for conversation %d (dismissed=%d)", s->id, s->cancel.load() ? 1 : 0);
+    }
+
+    // UI thread: a timer or reminder went off. It gets its own card (a toast would be replaced by the next notice),
+    // then sounds and is read out.
+    void show_alert(const tools::timers::Alert& a) {
+        if (quitting) return;
+        const int id = ++next_session_id;  // never a conversation's id; dismiss() knows the difference
+        Card c;
+        c.id = id;
+        c.kind = CardKind::Info;
+        c.status = a.title;
+        c.detail = a.text + "\nSay \"snooze\" to hear it again later.";
+        c.sticky = true;
+        ui.show_card(c);
+        auto cancel = std::make_shared<std::atomic<bool>>(false);
+        alerts[id] = cancel;
+        ++workers;
+        std::thread([this, id, cancel, spoken = a.title + ". " + a.text, voice = cfg.tts_enabled] {
+            init_worker_thread();
+            sound_alert(id, *cancel, spoken, voice);
+            --workers;
+        }).detach();
+    }
+
+    // Worker thread. The chime does not wait for the voice, which may still be loading (or never load).
+    void sound_alert(int id, const std::atomic<bool>& cancel, const std::string& text, bool voice) {
+        if (!audio_sink) return;
+        const auto stopped = [&] { return quitting.load() || cancel.load(); };
+        const auto recording = [&] { return audio_source && audio_source->recording(); };
+        const auto pause = [] { std::this_thread::sleep_for(std::chrono::milliseconds(100)); };
+        // One sound at a time, never into the microphone.
+        const auto when_quiet = [&](const std::function<void()>& play) {
+            while (recording() && !stopped()) pause();
+            std::lock_guard<std::mutex> lk(tts_mu);
+            while (recording() && !stopped()) pause();
+            if (stopped()) return;
+            speaking_session = id;
+            play();
+            speaking_session = 0;
+        };
+        when_quiet([&] { audio_sink->play(tools::timers::chime(22050), 22050, &cancel); });
+        if (!voice || !speech) return;
+        // Right after a start the voice takes a moment, and that is when missed reminders are announced.
+        for (int i = 0; i < 300 && !speech_ready && !stopped(); ++i) pause();
+        when_quiet([&] {
+            std::vector<float> audio;
+            int rate = 0;
+            if (speech_ready && speech->tts_ready() && speech->synthesize(text, cfg.tts_speaker, (float)cfg.tts_speed, audio, rate) &&
+                !stopped() && !recording())
+                audio_sink->play(audio, rate, &cancel);
+        });
     }
 
     // Worker thread: ask the user on the UI thread and block for the answer (denied on timeout).
@@ -758,6 +811,7 @@ struct Assistant::Impl {
     std::string backend_text;
 
     std::map<int, std::shared_ptr<Session>> sessions;  // UI thread only
+    std::map<int, std::shared_ptr<std::atomic<bool>>> alerts;  // timer alert cards -> stop their sound (UI thread)
     int next_session_id = 0;
     int target_session = 0;       // conversation the current recording replies to (0 = new)
     bool barged_in = false;       // the current recording interrupted a spoken answer

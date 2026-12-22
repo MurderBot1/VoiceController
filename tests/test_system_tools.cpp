@@ -1,7 +1,6 @@
 // File and system tools (Windows). Only scratch files and a child process started here are touched.
 #include <windows.h>
 
-#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -11,7 +10,6 @@
 #include "tools/builtin.h"
 #include "tools/file_ops.h"
 #include "tools/registry.h"
-#include "tools/timers.h"
 #include "util.h"
 
 using namespace vc;
@@ -157,24 +155,6 @@ TEST(zip_and_unzip_roundtrip) {
     fs::remove_all(d);
 }
 
-TEST(timers_fire_list_and_cancel) {
-    static std::atomic<int> fired{0};
-    tools::timers::set_notifier([](const std::string&, const std::string& text) {
-        if (text == "unit reminder") ++fired;
-    });
-    const int keep = tools::timers::add(60000, "later");
-    tools::timers::add(30, "unit reminder");
-    for (int i = 0; i < 100 && !fired; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    CHECK(fired == 1);
-    CHECK(tools::timers::list().size() == 1);
-    CHECK(tools::timers::cancel(keep));
-    CHECK(!tools::timers::cancel(keep));
-    CHECK(tools::timers::list().empty());
-    CHECK(call("set_timer", {{"minutes", 0}}).find("Error") == 0);
-    CHECK(call("cancel_timer", {{"id", 99999}}).find("Error") == 0);
-    tools::timers::set_notifier(nullptr);
-}
-
 TEST(processes_and_winget_validation) {
     // End only a child we started ourselves.
     wchar_t cmd[] = L"ping.exe -n 60 127.0.0.1";
@@ -196,4 +176,13 @@ TEST(processes_and_winget_validation) {
     CHECK(!tools::is_valid_package_id("a b"));
     CHECK(!tools::is_valid_package_id("x\" & calc"));
     CHECK(tools::clean_console_output("   -\r   \\\r  \r\nName Id\r\n  50%\r100% done\n") == "Name Id\n100% done");
+}
+
+TEST(timer_tools_reject_bad_arguments) {
+    // Only calls that are refused before anything is stored.
+    CHECK(call("set_timer", {{"minutes", 0}}).find("Error") == 0);
+    CHECK(call("set_timer", {{"minutes", 5}, {"at", "17:00"}}).find("Error") == 0);
+    CHECK(call("set_timer", {{"at", "5"}}).find("Error") == 0);
+    CHECK(call("set_timer", {{"on", "tomorrow"}, {"minutes", 5}}).find("Error") == 0);
+    CHECK(call("set_timer", {{"seconds", 30}, {"repeat", "interval"}}).find("Error") == 0);
 }

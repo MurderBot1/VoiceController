@@ -16,6 +16,7 @@ struct Card {
     std::string transcript;     // what the user said (quoted by the front end)
     std::string detail;         // answer / error / current tool call
     int messages = 1;           // completed exchanges in this conversation
+    bool sticky = false;        // stays until dismissed (timer alerts): no idle expiry
 };
 
 class Frontend {

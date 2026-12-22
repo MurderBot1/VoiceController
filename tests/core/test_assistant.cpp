@@ -26,6 +26,7 @@
 #include "platform/hotkey.h"
 #include "tools/plugins.h"
 #include "tools/registry.h"
+#include "tools/timers.h"
 #include "version.h"
 
 using namespace vc;
@@ -414,6 +415,7 @@ struct Env {
         std::filesystem::create_directories(dir, ec);
         history::set_storage_path_for_tests(dir / "conversations.json");
         skills::set_storage_path_for_tests(dir / "skills.json");
+        tools::timers::set_storage_path_for_tests(dir / "timers.json");  // start() must not fire real reminders
         plugins::set_tools_dir_for_tests(dir / "tools");
 
         cfg.setup_completed = true;
@@ -487,6 +489,7 @@ struct Env {
     ~Env() {
         history::set_storage_path_for_tests({});
         skills::set_storage_path_for_tests({});
+        tools::timers::set_storage_path_for_tests({});
         plugins::set_tools_dir_for_tests({});
         core::reset_services_for_tests();
         std::error_code ec;
@@ -993,3 +996,32 @@ TEST(assistant_dictation_types_without_the_agent) {
     a->apply_config();
     CHECK(e.hotkeys->bindings.size() == 1);
 }
+
+#ifdef _WIN32
+TEST(assistant_timer_alert_is_a_card_that_sounds_and_speaks) {
+    Env e("alert");
+    e.cfg.tts_enabled = true;
+    auto a = e.make();
+    tools::timers::Entry due;
+    due.message = "water the plants";
+    due.due_ms = tools::timers::now_ms();
+    CHECK(tools::timers::add(due).entry.id > 0);
+    a->start();
+    CHECK(wait_ui(e.ui, [&] {
+        std::lock_guard<std::mutex> lk(e.speech->mu);
+        return !e.speech->synth_texts.empty();
+    }));
+    CHECK(e.speech->synth_texts[0] == "Reminder. water the plants");
+    CHECK(e.ui.cards.size() == 1);
+    if (e.ui.cards.size() != 1) return;
+    const core::Card card = e.ui.cards.begin()->second.card;
+    CHECK(card.sticky && card.status == "Reminder" && card.detail.find("water the plants") == 0);
+    CHECK(wait_ui(e.ui, [&] {
+        std::lock_guard<std::mutex> lk(e.sink->mu);
+        return e.sink->play_calls >= 2;  // chime, then speech
+    }));
+    a->dismiss(card.id);
+    CHECK(e.ui.cards.empty());
+    a->shutdown();
+}
+#endif

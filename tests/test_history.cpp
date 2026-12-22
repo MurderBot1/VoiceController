@@ -1,4 +1,7 @@
+#include <chrono>
 #include <filesystem>
+#include <random>
+#include <string>
 
 #include "agent/history.h"
 #include "test.h"
@@ -7,8 +10,15 @@ using namespace vc;
 namespace fs = std::filesystem;
 
 namespace {
+// A name of its own per run: test binaries running side by side must not share (and delete) one file.
+fs::path unique_history_path() {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    return fs::temp_directory_path() /
+           ("vc_test_history_" + std::to_string(stamp) + "_" + std::to_string(std::random_device{}()) + ".json");
+}
+
 struct TempHistory {
-    fs::path path = fs::temp_directory_path() / "vc_test_history.json";
+    fs::path path = unique_history_path();
     TempHistory() { std::error_code ec; fs::remove(path, ec); history::set_storage_path_for_tests(path); }
     ~TempHistory() { history::set_storage_path_for_tests({}); std::error_code ec; fs::remove(path, ec); }
 };

@@ -192,7 +192,7 @@ void App::show_menu() {
 // ------------------------------------------------------------------------------------------ core::Frontend
 void App::show_card(const core::Card& card) {
     overlay_.show_card(card.id, hud_kind(card.kind), widen(card.status), widen(card.transcript), widen(card.detail),
-                       Overlay::kHourMs, card.messages);
+                       card.sticky ? 0 : Overlay::kHourMs, card.messages);
 }
 void App::show_listening(const std::string& reply_hint) { overlay_.show(HudKind::Listening, L"Listening...", L"", widen(reply_hint)); }
 void App::remove_card(int id) { overlay_.remove_card(id); } void App::hide_listening() { overlay_.remove_card(Overlay::kListenId); }
