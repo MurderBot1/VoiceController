@@ -105,6 +105,15 @@ void configure(Easy& e, const HttpRequest& req, const std::vector<std::pair<std:
     curl_easy_setopt(h, CURLOPT_XFERINFODATA, &t);
 }
 
+size_t header_cb(char* p, size_t sz, size_t n, void* user) {
+    auto* out = static_cast<std::vector<std::pair<std::string, std::string>>*>(user);
+    std::string line(p, sz * n);
+    if (line.rfind("HTTP/", 0) == 0) out->clear();  // a redirect or 100-continue starts a new block
+    size_t colon = line.find(':');
+    if (colon != std::string::npos) out->emplace_back(line.substr(0, colon), trim(line.substr(colon + 1)));
+    return sz * n;
+}
+
 long response_code(CURL* h) {
     long code = 0;
     curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &code);
@@ -130,6 +139,8 @@ HttpResponse http_request(const HttpRequest& req, const DataCallback& on_data) {
         return true;
     };
     configure(e, req, {}, t, errbuf);
+    curl_easy_setopt(e.h, CURLOPT_HEADERFUNCTION, header_cb);
+    curl_easy_setopt(e.h, CURLOPT_HEADERDATA, &r.headers);
     CURLcode rc = curl_easy_perform(e.h);
     r.status = (int)response_code(e.h);
     if (rc != CURLE_OK) {

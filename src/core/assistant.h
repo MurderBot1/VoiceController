@@ -38,6 +38,7 @@ public:
     bool speech_ready() const;
     std::string backend_text() const;           // "Parakeet STT on CPU"
     tools::Registry& registry();
+    void reload_mcp();  // re-reads mcp.json; returns at once
 
     // Hotkey listener owned by the assistant so every front end gets identical push-to-talk behaviour. Front ends use it for
     // the "press the key you want" capture in Settings.

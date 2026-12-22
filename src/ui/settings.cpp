@@ -17,6 +17,7 @@
 #include "agent/types.h"
 #include "app/secrets.h"
 #include "tools/builtin.h"
+#include "tools/mcp.h"
 #include "tools/plugins.h"
 #include "tools/registry.h"
 #include <shellapi.h>
@@ -134,6 +135,7 @@ private:
     void set_sk_mode(int mode);
     void load_tools();
     void select_tool(int index);
+    std::string tools_summary() const;
     void draw_tool_row(const DRAWITEMSTRUCT& di);
     void tools_action(int id);
     int row_total() const { return sk_mode_ ? (int)tools_.size() : (int)skills_.size(); }
@@ -687,7 +689,7 @@ void Window::draw_all() {
     std::wstring title = (first_ && page_ == 0) ? L"Welcome to VoiceController" : (page_ == 1 && sk_mode_) ? L"Tools" : kTitles[page_];
     std::wstring sub = page_ == 0 ? (first_ ? L"Let's get you set up. You can change all of this later from the tray icon."
                                             : L"Choose your AI, voice and controls.")
-                     : page_ == 1 ? (sk_mode_ ? L"Everything the assistant can do: built-in tools plus the plugin tools you or the assistant created." : L"Teach the assistant reusable behaviours. Enabled skills are applied to every request.")
+                     : page_ == 1 ? (sk_mode_ ? L"Everything the assistant can do: built-in tools, your plugin tools and the tools of your MCP servers." : L"Teach the assistant reusable behaviours. Enabled skills are applied to every request.")
                                   : L"Your recent voice commands and what the assistant did with them.";
     cv_.text(title, RF(title_rc_), Style::Title, col(p.text), Align::Left, true);
     cv_.text(sub, RF(subtitle_rc_), Style::Subtitle, col(p.sub), Align::Left, true);
@@ -1361,7 +1363,7 @@ void Window::set_sk_mode(int m) {
         labels_[sk_lbl_[2]].text = L"Details";
         labels_[sk_tip_].text = L"Tip: say \"create a tool that...\" and the assistant writes a plugin tool for you (needs the Create tool skill).";
         set_caption(ID_SK_NEW, L"Open tools folder");
-        set_caption(ID_SK_SAVE, L"Reload plugins");
+        set_caption(ID_SK_SAVE, L"Reload tools");
         set_caption(ID_SK_DELETE, L"Delete tool");
         load_tools();
         rebuild_rows();
@@ -1388,11 +1390,11 @@ void Window::load_tools() {
     tools::register_builtin_tools(reg);
     plugins::load_into(reg);
     tools_ = reg.list();
+    for (auto& t : mcp::snapshot().tools) tools_.push_back(t);  // from the running app's MCP servers
     manifests_ = plugins::list_manifests();
-    std::stable_sort(tools_.begin(), tools_.end(), [](const tools::ToolInfo& a, const tools::ToolInfo& b) {
-        if (a.source != b.source) return a.source == "builtin";  // built-ins first, then plugins
-        return false;
-    });
+    auto rank = [](const tools::ToolInfo& t) { return t.source == "builtin" ? 0 : t.source == "plugin" ? 1 : 2; };
+    std::stable_sort(tools_.begin(), tools_.end(),  // built-ins first, then plugins, then MCP servers
+                     [&](const tools::ToolInfo& a, const tools::ToolInfo& b) { return rank(a) < rank(b); });
 }
 
 static std::string tier_text(tools::Tier t) {
@@ -1424,6 +1426,10 @@ static std::string describe_tool(const tools::ToolInfo& t, const std::vector<nlo
         s += "\r\nSource: built-in (part of the app).\r\n";
         return s;
     }
+    if (t.source == "mcp") {
+        s += "\r\nSource: MCP server, configured in " + narrow(mcp::config_path().wstring()) + "\r\n";
+        return s;
+    }
     s += "\r\nSource: plugin, file " + narrow((plugins::tools_dir() / (t.name + ".json")).wstring()) + "\r\n";
     for (auto& m : manifests) {
         if (m.value("name", "") != t.name || !m.contains("run")) continue;
@@ -1444,6 +1450,26 @@ static std::string describe_tool(const tools::ToolInfo& t, const std::vector<nlo
     return s;
 }
 
+static bool mcp_healthy() {
+    auto snap = mcp::snapshot();
+    for (auto& m : snap.servers) if (m.state == "error") return false;
+    return snap.config_errors.empty();
+}
+
+// Counts per source plus anything wrong with the MCP servers (a failed server has no rows of its own).
+std::string Window::tools_summary() const {
+    int builtin = 0, plugin = 0, external = 0;
+    for (auto& x : tools_) (x.source == "builtin" ? builtin : x.source == "plugin" ? plugin : external)++;
+    std::string s = std::to_string(builtin) + " built-in, " + std::to_string(plugin) + " plugin and " + std::to_string(external) + " MCP tool(s).";
+    auto snap = mcp::snapshot();
+    for (auto& e : snap.config_errors) s += " mcp.json: " + e + ".";
+    for (auto& m : snap.servers) {
+        if (m.state == "connecting") s += " MCP server " + m.name + " is still connecting (press Reload tools).";
+        else if (m.state == "error") s += " MCP server " + m.name + " failed: " + m.message + ".";
+    }
+    return s;
+}
+
 void Window::select_tool(int index) {
     sel_tool_ = index;
     bool valid = index >= 0 && index < (int)tools_.size();
@@ -1458,9 +1484,7 @@ void Window::select_tool(int index) {
     EnableWindow(GetDlgItem(hwnd_, ID_SK_DELETE), t && t->source == "plugin");
     EnableWindow(GetDlgItem(hwnd_, ID_SK_SAVE), TRUE);
     EnableWindow(GetDlgItem(hwnd_, ID_SK_NEW), TRUE);
-    int builtin = 0, plugin = 0;
-    for (auto& x : tools_) (x.source == "builtin" ? builtin : plugin)++;
-    set_skill_status(widen(std::to_string(builtin) + " built-in and " + std::to_string(plugin) + " plugin tool(s). Read-only here: ask the assistant to create or delete plugin tools, or edit the JSON files."), true);
+    set_skill_status(widen(tools_summary()), mcp_healthy());
     for (auto& [id, f] : frames_) if (f.page == 1) inval(f.r);
     for (int id : row_ids_) InvalidateRect(GetDlgItem(hwnd_, id), nullptr, FALSE);
 }
@@ -1484,7 +1508,7 @@ void Window::draw_tool_row(const DRAWITEMSTRUCT& di) {
     bcv_.text(widen(t.name), D2D1::RectF(14 * s, 8 * s, rx - 8 * s, 28 * s), Style::Bold, col(t.available ? p.text : p.sub), Align::Left, true);
     bcv_.text(widen(t.description), D2D1::RectF(14 * s, 29 * s, rx - 8 * s, h - 6 * s), Style::Small, col(p.sub), Align::Left, true);
     bcv_.text(tier, D2D1::RectF(rx, 8 * s, w - 12 * s, 28 * s), Style::Small, col(tier_col), Align::Right, true);
-    bcv_.text(t.source == "builtin" ? L"built-in" : L"plugin", D2D1::RectF(rx, 29 * s, w - 12 * s, h - 6 * s), Style::Small, col(t.source == "builtin" ? p.sub : p.accent), Align::Right, true);
+    bcv_.text(t.source == "builtin" ? L"built-in" : t.source == "mcp" ? L"MCP" : L"plugin", D2D1::RectF(rx, 29 * s, w - 12 * s, h - 6 * s), Style::Small, col(t.source == "builtin" ? p.sub : p.accent), Align::Right, true);
     bcv_.end();
 }
 
@@ -1495,7 +1519,7 @@ void Window::tools_action(int id) {
         ShellExecuteW(nullptr, L"open", plugins::tools_dir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         return;
     }
-    if (id == ID_SK_SAVE) {  // "Reload plugins"
+    if (id == ID_SK_SAVE) {  // "Reload tools": plugin manifests and mcp.json
         if (g_tools_changed) g_tools_changed();
         std::string keep = sel_tool_ >= 0 && sel_tool_ < (int)tools_.size() ? tools_[sel_tool_].name : "";
         load_tools();
@@ -1503,7 +1527,7 @@ void Window::tools_action(int id) {
         int pick = 0;
         for (size_t i = 0; i < tools_.size(); ++i) if (tools_[i].name == keep) pick = (int)i;
         select_tool(tools_.empty() ? -1 : pick);
-        set_skill_status(L"Plugin tools reloaded.", true);
+        set_skill_status(widen("Reloaded. " + tools_summary()), mcp_healthy());
         return;
     }
     if (id == ID_SK_DELETE) {

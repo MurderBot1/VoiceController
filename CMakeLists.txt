@@ -73,7 +73,8 @@ set(VC_PORTABLE_SOURCES
     src/app/config.cpp src/app/secrets_file.cpp
     src/hw/backend_select.cpp
     src/net/sha256_portable.cpp
-    src/tools/registry.cpp src/tools/skills_tool.cpp src/tools/create_tool.cpp src/tools/portable_tools.cpp src/tools/builtin_portable.cpp)
+    src/tools/registry.cpp src/tools/skills_tool.cpp src/tools/create_tool.cpp src/tools/portable_tools.cpp src/tools/builtin_portable.cpp
+    src/tools/mcp_client.cpp src/tools/mcp.cpp)
 file(GLOB VC_PORTABLE_PLATFORM CONFIGURE_DEPENDS src/platform/*.cpp)   # process.cpp, sysinfo.cpp, ...
 list(APPEND VC_PORTABLE_SOURCES ${VC_PORTABLE_PLATFORM})
 if(EXISTS ${CMAKE_SOURCE_DIR}/src/tools/plugins.cpp)
@@ -111,7 +112,7 @@ target_link_libraries(voicecontroller_cli PRIVATE vc_portable_core)
 # Portable tests: everything that does not need Windows-only code, plus tests/portable/*.cpp.
 set(VC_PORTABLE_TEST_SOURCES
     tests/test_main.cpp tests/test_agent.cpp tests/test_history.cpp tests/test_skills.cpp tests/test_util.cpp
-    tests/test_process.cpp tests/test_plugins.cpp tests/test_create_tool.cpp)
+    tests/test_process.cpp tests/test_plugins.cpp tests/test_create_tool.cpp tests/test_mcp.cpp)
 file(GLOB VC_PORTABLE_NEW_TESTS CONFIGURE_DEPENDS tests/portable/*.cpp)
 list(APPEND VC_PORTABLE_TEST_SOURCES ${VC_PORTABLE_NEW_TESTS})
 add_executable(vc_portable_tests ${VC_PORTABLE_EXCLUDE} ${VC_PORTABLE_TEST_SOURCES})

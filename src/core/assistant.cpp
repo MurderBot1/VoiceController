@@ -18,6 +18,7 @@
 #include "core/frontend_ext.h"
 #include "core/services.h"
 #include "platform/process.h"
+#include "tools/mcp.h"
 #include "tools/plugins.h"
 #include "tools/registry.h"
 #include "util.h"
@@ -103,6 +104,7 @@ struct Assistant::Impl {
         }
 
         start_hotkeys();
+        mcp.reload();  // MCP servers from mcp.json connect in the background
 
         bool components = provision && provision->pack_installed(Backend::Cpu) && provision->stt_installed() &&
                           provision->tts_installed();
@@ -136,6 +138,7 @@ struct Assistant::Impl {
         if (shut_down) return;
         shut_down = true;
         quitting = true;
+        mcp.stop();
         if (hotkeys) hotkeys->stop();
         if (audio_sink) audio_sink->stop();
         if (audio_source && audio_source->recording()) audio_source->stop();
@@ -629,6 +632,7 @@ struct Assistant::Impl {
     bool shut_down = false;
 
     tools::Registry registry;
+    mcp::Manager mcp{registry};  // after registry: stopped before it goes away
     HardwareInfo hardware;
 
     std::thread init_thread;
@@ -677,6 +681,7 @@ bool Assistant::speech_ready() const { return impl_->speech_ready.load(); }
 std::string Assistant::backend_text() const { return impl_->get_backend_text(); }
 
 tools::Registry& Assistant::registry() { return impl_->registry; }
+void Assistant::reload_mcp() { impl_->mcp.reload(); }
 
 platform::HotkeyListener& Assistant::hotkeys() { return *impl_->hotkeys; }
 

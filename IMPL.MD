@@ -394,6 +394,9 @@ The settings window now has a left sidebar with **Settings**, **Skills** and **C
 - **Registry** is thread-safe and keeps replaced tools alive, so reloading plugins cannot invalidate a tool that another conversation is running.
 - **macOS / Linux:** `vc_portable_core` + `voicecontroller_cli` (agent, providers, skills, history, plugin tools, portable built-in tools, libcurl HTTP) build and pass tests on Linux, macOS and Windows in CI (`portable.yml`). No GUI, push-to-talk, audio, speech or installer there yet; see `docs/PORTING.md`.
 
+### MCP client
+`src/tools/mcp*.{h,cpp}` + `src/platform/pipe_process.*`, user docs in `docs/MCP.md`. Servers from `<app data>/mcp.json` (`mcpServers`) over stdio or Streamable HTTP connect on background threads and register tools as `mcp__<server>__<tool>` (source `mcp`, confirm tier unless the server entry says otherwise). Speaks the stateless 2026-07-28 revision and falls back to `initialize` for older servers. Results are labelled as untrusted data. Portable (all OSes, app and CLI).
+
 ### Browser tools (Windows UI Automation)
 `src/tools/browser.cpp`: six tools that drive the user's real browser (Chrome, Edge, Firefox, Brave, Opera, Vivaldi...) with no extension or debug port: `browser_snapshot` (numbered visible links/buttons/text boxes/checkboxes of the page, plus title and URL), `browser_click`, `browser_type`, `browser_navigate`, `browser_get_text`, `browser_tabs`. All are moderate tier (shown on the HUD card). Safety: click/type/tabs refuse to act if a different browser window is in front than the one snapshotted; password fields are never typed into; navigate allows only http/https. Click/type by text take a snapshot automatically. Verified against an isolated Edge window (throwaway profile): click, type (page received input events), checkbox, navigate, get_text, tabs, link click.
 
