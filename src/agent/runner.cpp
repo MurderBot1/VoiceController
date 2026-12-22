@@ -3,6 +3,7 @@
 #include <ctime>
 
 #include "tools/invoke.h"
+#include "tools/selector.h"
 #include "util.h"
 
 #if defined(_WIN32)
@@ -81,15 +82,23 @@ RunResult Agent::run(Provider& provider, const std::string& user_text, const Run
     // What tools (and routine steps) may use from this conversation.
     tools::ScopedCall scope({user_text, hooks.confirm, hooks.on_tool, hooks.cancel});
 
-    auto specs = registry_.specs();
+    // Only the tool groups this request (and the one before it) points at are sent; load_tools reaches the rest.
+    tools::Selector selector(registry_.specs(), ctx.select_tools && !registry_.find(tools::kLoadTools));
+    for (auto& g : last_groups_) selector.add_group(g);
+    selector.add_request(user_text, ctx.foreground_process, ctx.skills_text);
+    if (selector.hiding())
+        msgs[0].content += "Only the tools most likely needed are listed. If none of them can do the request, call "
+                           "load_tools first instead of saying you cannot.\n";
+    std::set<std::string> used_groups;
+    int loads = 0;  // load_tools rounds don't count against the step limit (twice at most)
     std::string final_text;
     bool finished = false;
 
     bool pictures_rejected = false;  // the server refused a request that carried a picture
-    for (int step = 0; step < max_steps_ + 1 && !finished; ++step) {
+    for (int step = 0; step < max_steps_ + 1 + loads && !finished; ++step) {
         if (hooks.cancel && hooks.cancel->load()) { result.error = "cancelled"; return result; }
         // On the last allowed round, withhold tools so the model must answer.
-        const auto offered = step >= max_steps_ ? std::vector<ToolSpec>{} : specs;
+        const auto offered = step >= max_steps_ + loads ? std::vector<ToolSpec>{} : selector.offered();
         ChatResult r = provider.chat(msgs, offered, hooks.cancel);
         if (!r.ok && rejects_pictures(r.http_status) && drop_images(msgs, kNoVision)) {
             log("the model rejected a picture (HTTP %d); retrying with text only", r.http_status);
@@ -120,6 +129,16 @@ RunResult Agent::run(Provider& provider, const std::string& user_text, const Run
             tm.tool_call_id = call.id;
             tm.tool_name = call.name;
             std::string summary = tools::summarize_call(call.name, call.args);
+            const bool as_group = selector.is_group(call.name);
+            if ((call.name == tools::kLoadTools || as_group) && !registry_.find(call.name)) {
+                tm.content = selector.load(as_group ? json{{"groups", call.name}} : call.args);
+                log("tool %s -> %s", summary.c_str(), truncate(tm.content, 200).c_str());
+                if (loads < 2) ++loads;
+                msgs.push_back(std::move(tm));
+                continue;
+            }
+            selector.add_tool(call.name);  // a follow-up call in this group needs its siblings
+            if (std::string g = tools::group_of(call.name); !g.empty()) used_groups.insert(g);
             const tools::Tool* tool = registry_.find(call.name);
             const tools::CallContext* cc = tools::current_call();
             cc->private_seen = false;
@@ -145,6 +164,9 @@ RunResult Agent::run(Provider& provider, const std::string& user_text, const Run
     if (final_text.empty()) final_text = "Done.";
     result.ok = true;
     result.answer = final_text;
+
+    // A follow-up ("a bit more", "now close it") rarely repeats the keywords: keep this turn's groups for the next one.
+    last_groups_ = used_groups.empty() ? tools::match_groups(user_text, ctx.foreground_process) : used_groups;
 
     memory_.push_back({user_text, final_text});
     while (memory_.size() > 5) memory_.pop_front();

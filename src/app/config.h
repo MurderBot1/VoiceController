@@ -42,6 +42,7 @@ struct Config {
     std::string model = "qwen3.5:9b";
     int max_tool_steps = 15;  // tool rounds per command (1..30)
     bool fallback_to_local = false;
+    bool select_tools = true;  // send only the tool groups a request needs, not every tool (llm.select_tools)
     std::string local_base_url = "http://localhost:11434";  // used when falling back from a rate-limited cloud provider
     std::string local_model = "qwen3.5:9b";
 
