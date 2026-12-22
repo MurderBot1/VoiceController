@@ -26,6 +26,9 @@
 #include "tools/mcp.h"
 #include "tools/plugins.h"
 #include "tools/registry.h"
+#ifdef _WIN32
+#include "tools/teach_win.h"
+#endif
 #include "tools/timers.h"
 #include "util.h"
 #include "version.h"
@@ -162,6 +165,9 @@ struct Assistant::Impl {
         shut_down = true;
         quitting = true;
         tools::timers::stop();
+#ifdef _WIN32
+        teach::win::shutdown();  // discards a recording in progress
+#endif
         mcp.stop();
         if (hotkeys) hotkeys->stop();
         scheduler.reset();

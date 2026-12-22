@@ -73,7 +73,7 @@ bool save_unlocked(const std::vector<Routine>& all) {
 // Tools that must not be a step: routines calling routines, and anything that changes what the assistant knows or can do.
 bool forbidden_step(const std::string& t) {
     for (const char* n : {"run_routine", "save_routine", "delete_routine", "remember", "forget", "create_skill", "create_tool",
-                          "delete_tool"})
+                          "delete_tool", "start_watching", "stop_watching"})
         if (t == n) return true;
     return false;
 }
@@ -217,6 +217,8 @@ std::string run(const tools::Registry& reg, const Routine& r, bool unattended) {
         tools::Invocation res = tools::invoke(reg, s.tool, s.args, prefix);
         if (res.declined) return out + "declined by the user. The remaining steps were not run.";
         out += clip(res.result, 200);
+        // A taught step that failed leaves the screen in a state the following clicks and typing were not recorded for.
+        if (s.tool == "ui_step" && res.result.rfind("Error", 0) == 0) return out + "\nThe remaining steps were not run.";
     }
     return out;
 }

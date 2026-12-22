@@ -1,6 +1,9 @@
 #include <algorithm>
+#include <cstdio>
+#include <set>
 
 #include "agent/runner.h"
+#include "tools/registry.h"
 #include "test.h"
 #include "tools/selector.h"
 
@@ -116,4 +119,16 @@ TEST(selector_in_agent_loop_loads_runs_and_keeps_the_group_for_follow_ups) {
     q.replies = {calls("timers", json::object()), calls("set_timer", json::object())};
     CHECK(other.run(q, "nudge me later", {}, {}).ok);
     CHECK(ran == 2 && offers(q.seen[1], "set_timer"));
+}
+
+// A tool missing from the selector's table is sent with every request, which undoes the point of selecting.
+TEST(selector_every_builtin_tool_is_grouped_or_core) {
+    tools::Registry reg;
+    tools::register_builtin_tools(reg);
+    const std::set<std::string> core = {"open_app", "open_url", "web_search", "window_action"};
+    for (auto& t : reg.list())
+        if (tools::group_of(t.name).empty() && !core.count(t.name)) {
+            std::printf("ungrouped tool: %s\n", t.name.c_str());
+            CHECK(false);
+        }
 }

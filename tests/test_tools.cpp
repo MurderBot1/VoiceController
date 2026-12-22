@@ -32,7 +32,8 @@ TEST(registry_has_all_v1_tools_with_valid_schemas) {
                            "app_snapshot", "app_click", "app_drag", "app_type", "app_get_text", "wait_for_window",
                            "list_monitors", "move_window", "save_layout", "apply_layout", "list_layouts", "delete_layout",
                            "register_project", "list_projects", "remove_project", "set_project_command", "open_project", "git_status",
-                           "git_log", "git_pull", "ci_status", "run_project_command"};
+                           "git_log", "git_pull", "ci_status", "run_project_command",
+                           "ui_step", "start_watching", "stop_watching"};
     for (auto n : names) {
         auto* t = reg().find(n);
         CHECK(t != nullptr);
@@ -40,7 +41,7 @@ TEST(registry_has_all_v1_tools_with_valid_schemas) {
         CHECK(t->parameters["type"] == "object" && t->parameters.contains("properties"));
         CHECK(!t->description.empty() && t->run);
     }
-    CHECK(reg().size() == 91);
+    CHECK(reg().size() == 94);
 }
 
 TEST(safety_tiers) {

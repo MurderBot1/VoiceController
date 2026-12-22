@@ -7,9 +7,11 @@
 #include <set>
 #include <vector>
 
+#include "agent/teach.h"
 #include "tools/app_logic.h"
 #include "tools/builtin.h"
 #include "tools/cancel.h"
+#include "tools/invoke.h"
 #include "tools/uia_common.h"
 #include "tools/win_util.h"
 #include "util.h"
@@ -75,22 +77,6 @@ DWORD pid_of(HWND h) {
     return pid;
 }
 
-// Elevated (or unreadable, which includes protected system processes) windows are never automated.
-bool is_elevated(DWORD pid) {
-    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!p) return true;
-    bool elevated = true;
-    HANDLE token = nullptr;
-    if (OpenProcessToken(p, TOKEN_QUERY, &token)) {
-        TOKEN_ELEVATION e{};
-        DWORD n = 0;
-        if (GetTokenInformation(token, TokenElevation, &e, sizeof(e), &n)) elevated = e.TokenIsElevated != 0;
-        CloseHandle(token);
-    }
-    CloseHandle(p);
-    return elevated;
-}
-
 bool allowed_window(HWND h, std::string* err) {
     if (!h || !IsWindow(h)) { *err = "There is no window to act on."; return false; }
     DWORD pid = pid_of(h);
@@ -127,27 +113,6 @@ bool owns_point(const Snapshot& s, POINT p) {
 }
 
 // ---- snapshot ----------------------------------------------------------------------------------------------------
-const char* role_of(CONTROLTYPEID t) {
-    switch (t) {
-    case UIA_ButtonControlTypeId: case UIA_SplitButtonControlTypeId: return "button";
-    case UIA_HyperlinkControlTypeId: return "link";
-    case UIA_EditControlTypeId: return "textbox";
-    case UIA_DocumentControlTypeId: return "document";
-    case UIA_CheckBoxControlTypeId: return "checkbox";
-    case UIA_RadioButtonControlTypeId: return "radio";
-    case UIA_ComboBoxControlTypeId: return "dropdown";
-    case UIA_MenuItemControlTypeId: return "menuitem";
-    case UIA_TabItemControlTypeId: return "tab";
-    case UIA_ListItemControlTypeId: return "item";
-    case UIA_TreeItemControlTypeId: return "treeitem";
-    case UIA_DataItemControlTypeId: return "row";
-    case UIA_SliderControlTypeId: return "slider";
-    case UIA_SpinnerControlTypeId: return "spinner";
-    case UIA_HeaderItemControlTypeId: return "header";
-    default: return "element";
-    }
-}
-
 // The window plus its open menus, drop-down lists and popups (separate top-level windows), popups first.
 std::vector<HWND> roots_of(HWND win) {
     struct Ctx { HWND win; DWORD thread, pid; std::vector<HWND> out; } ctx{win, 0, 0, {}};
@@ -762,6 +727,148 @@ std::string do_wait(const json& a) {
     }
 }
 
+// ---- replaying a taught step (teach by doing) -----------------------------------------------------------------------
+// ui_step names its target instead of using a snapshot number. It finds that control, makes it the snapshot, and then
+// goes through app_click / app_type so every guard and approval rule above applies unchanged.
+struct Prepared {
+    bool evaluated = false, ok = false;
+    std::string identity, error;
+};
+thread_local Prepared t_step;
+
+bool step_cancelled() {
+    const CallContext* c = current_call();
+    return cancel_requested() || (c && c->cancel && c->cancel->load());
+}
+
+// The front-most window of the program, preferring the recorded window class and title.
+HWND step_window(const std::string& app, const std::string& cls, const std::string& title) {
+    struct Ctx { std::string app, cls, title; HWND best = nullptr; int score = -1; } ctx{to_lower(app), cls, title};
+    EnumWindows(
+        [](HWND h, LPARAM lp) -> BOOL {
+            auto* c = reinterpret_cast<Ctx*>(lp);
+            if (!IsWindowVisible(h) || to_lower(process_name_of(h)) != c->app) return TRUE;
+            wchar_t name[128] = {};
+            GetClassNameW(h, name, 128);
+            int score = (narrow(name) == c->cls ? 2 : 0) + (window_title(h) == c->title ? 1 : 0);
+            if (score > c->score) { c->score = score; c->best = h; }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&ctx));
+    return ctx.best;
+}
+
+// Waits up to 5 seconds for the control (the previous step may still be opening it) and makes it the snapshot.
+bool prepare_step(const json& a, std::string* identity, std::string* err) {
+    CoScope co;
+    auto ua = automation();
+    if (!ua) { *err = "UI Automation is not available."; return false; }
+    std::string app = str_arg(a, "app"), role = str_arg(a, "role"), name = str_arg(a, "name");
+    bool key = str_arg(a, "action") == "key";
+    if (app.empty()) { *err = "Give the program name in `app`."; return false; }
+    if (!key && role.empty() && name.empty()) { *err = "Give the control's `role` and `name`."; return false; }
+
+    Snapshot snap;
+    ULONGLONG deadline = GetTickCount64() + 5000;
+    for (;;) {
+        HWND win = step_window(app, str_arg(a, "window_class"), str_arg(a, "window"));
+        if (win) {
+            if (!allowed_window(win, err)) return false;
+            std::vector<Elem> all, matches;
+            std::set<std::string> seen;
+            if (!key) {
+                for (HWND h : roots_of(win)) {
+                    ComPtr<IUIAutomationElement> root;
+                    if (SUCCEEDED(ua->ElementFromHandle(h, &root)) && root) collect(ua.Get(), root.Get(), all, seen);
+                }
+                for (auto& e : all)
+                    if (e.name == name && (role.empty() || e.role == role)) matches.push_back(e);
+            }
+            if (matches.size() > 1) { *err = "Several controls match; not guessing which one."; return false; }
+            if (key || matches.size() == 1) {
+                snap.window = win;
+                snap.elements = matches;
+                break;
+            }
+        }
+        if (step_cancelled()) { *err = "Cancelled by the user."; return false; }
+        if (GetTickCount64() >= deadline) {
+            *err = win ? "Cannot find " + role + " \"" + name + "\" in " + app + "." : app + " has no open window.";
+            return false;
+        }
+        Sleep(250);
+    }
+    if (GetForegroundWindow() != snap.window) {
+        // The taskbar and popups cannot always be brought forward; still_front() decides.
+        force_foreground(snap.window);
+        Sleep(250);
+    }
+    snap.pid = pid_of(snap.window);
+    snap.title = window_title(snap.window);
+    snap.process = process_name_of(snap.window);
+    wchar_t cls[32] = {};
+    GetClassNameW(snap.window, cls, 32);
+    if (!wcscmp(cls, L"#32770") || GetWindow(snap.window, GW_OWNER)) {
+        ComPtr<IUIAutomationElement> root;
+        if (SUCCEEDED(ua->ElementFromHandle(snap.window, &root)) && root)
+            snap.dialog_text = snap.title + "\n" + static_text(ua.Get(), root.Get(), 1000);
+    }
+    *identity = std::to_string((uintptr_t)snap.window) + "|" + role + "|" + name;
+    std::lock_guard<std::mutex> lk(g_mu);
+    snap.generation = g_snap.generation + 1;
+    g_snap = std::move(snap);
+    return true;
+}
+
+// The app_click / app_type arguments for a prepared step.
+json step_args(const json& a) {
+    json out = {{"id", 1}};
+    for (const char* k : {"value", "submit", "clear"})
+        if (a.contains(k)) out[k] = a[k];
+    std::string action = str_arg(a, "action");
+    if (action != "type") out["action"] = action;
+    return out;
+}
+
+bool step_auto_approve(const json& a) {
+    CoScope co;
+    t_checked = {};
+    t_step = {};
+    t_step.evaluated = true;
+    t_step.ok = prepare_step(a, &t_step.identity, &t_step.error);
+    if (!t_step.ok) return true;  // the call itself reports the error and does nothing
+    std::string action = str_arg(a, "action");
+    if (action == "type") return type_auto_approve(step_args(a));
+    if (action == "key") {
+        Snapshot s = current();
+        return !teach::key_needs_approval(to_lower(str_arg(a, "keys")), str_arg(a, "role"), str_arg(a, "name"), s.process);
+    }
+    return click_auto_approve(step_args(a));
+}
+
+std::string do_step(const Registry& reg, const json& a) {
+    CheckedReset reset;
+    CoScope co;
+    Prepared approved = std::move(t_step);
+    t_step = {};
+    if (approved.evaluated && !approved.ok) return "Error: " + approved.error;
+    std::string action = str_arg(a, "action"), identity, err;
+    if (action != "click" && action != "double" && action != "right" && action != "type" && action != "key")
+        return "Error: unknown action '" + action + "'.";
+    bool prompted = t_checked.prompted;
+    // Look again: time has passed, possibly with a prompt in front.
+    if (!prepare_step(a, &identity, &err)) return "Error: " + err;
+    if (approved.evaluated && identity != approved.identity) return "Error: the window changed since this step was checked.";
+    Snapshot s = current();
+    if (t_checked.evaluated && t_checked.ok) t_checked.key = std::to_string(s.generation) + ":0";
+    t_checked.prompted = prompted;
+    if (action == "type") return do_type(step_args(a));
+    if (action != "key") return do_click(step_args(a));
+    if (!still_front(s, &err)) return "Error: " + err;
+    const Tool* hotkey = reg.find("press_hotkey");
+    return hotkey ? hotkey->run({{"keys", str_arg(a, "keys")}}) : std::string("Error: press_hotkey is not available.");
+}
+
 }  // namespace
 
 void register_app_control_tools(Registry& r) {
@@ -823,6 +930,29 @@ void register_app_control_tools(Registry& r) {
                           {"timeout_seconds", prop_int("How long to wait (default 10, max 60)")}},
                          {"window"}),
            Tier::Safe, [](const json& a) { return do_wait(a); }, nullptr});
+
+    const Registry* reg = &r;
+    Tool step{"ui_step",
+              "Replay one step of a routine the user taught by doing: act on the control with this exact role and name in "
+              "program `app`. Used inside routines; to control apps yourself use app_snapshot and app_click / app_type.",
+              schema_object({{"action", prop_enum("What to do", {"click", "double", "right", "type", "key"})},
+                             {"app", prop_string("Program name, e.g. notepad.exe")},
+                             {"window", prop_string("Window title when recorded")},
+                             {"window_class", prop_string("Window class when recorded")},
+                             {"role", prop_string("Control role, e.g. button or textbox")},
+                             {"name", prop_string("Exact control name")},
+                             {"value", prop_string("Text to type")},
+                             {"clear", prop_enum("Replace the existing text", {"true", "false"})},
+                             {"submit", prop_enum("Press Enter afterwards", {"true", "false"})},
+                             {"keys", prop_string("Shortcut for action key, e.g. ctrl+s")}},
+                            {"action", "app"}),
+              Tier::Confirm, [reg](const json& a) { return do_step(*reg, a); },
+              [](const json& a) {
+                  t_checked.prompted = true;
+                  return teach::describe_step(a);
+              }};
+    step.auto_approve = [](const json& a) { return step_auto_approve(a); };
+    r.add(std::move(step));
 }
 
 }  // namespace vc::tools
