@@ -45,7 +45,7 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-0 libdbus-1-dev \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
             libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
-            xvfb xauth libxtst-dev libxtst6 libx11-dev libxi-dev \
+            xvfb xauth libpipewire-0.3-dev libxext-dev libxtst-dev libxtst6 libx11-dev libxi-dev \
             patchelf desktop-file-utils file
 
       - name: Configure
@@ -62,7 +62,7 @@ jobs:
           fi
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel "$(getconf _NPROCESSORS_ONLN)"
 
       - name: Test
         run: xvfb-run -a ctest --test-dir build --output-on-failure
@@ -149,7 +149,7 @@ jobs:
           fi
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel "$(getconf _NPROCESSORS_ONLN)"
 
       - name: Test
         run: ctest --test-dir build --output-on-failure

@@ -32,7 +32,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libcurl4-openssl-dev pkg-config \
-            xvfb xauth libx11-dev libxi-dev libxtst-dev \
+            xvfb xauth libx11-dev libxi-dev libxtst-dev libxext-dev libpipewire-0.3-dev \
             libglib2.0-dev libpulse-dev libssl-dev zlib1g-dev
 
       - name: Configure (Linux / macOS)
@@ -41,7 +41,7 @@ jobs:
 
       - name: Build (Linux / macOS)
         if: runner.os != 'Windows'
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel "$(getconf _NPROCESSORS_ONLN)"
 
       # Linux runs the whole suite under Xvfb so the X11 hotkey integration test (XTest key/button injection) is
       # exercised instead of skipped; Qt offscreen tests are built and run by unix-app.yml (which installs Qt 6).

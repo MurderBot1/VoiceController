@@ -455,6 +455,18 @@ Built-in tools use code inside the app, never a helper program (`tests/test_no_e
 ### File tools on macOS and Linux
 The same `file_manage.cpp`, unpacker (libarchive, `archive.*`) and zip writer (miniz) are built on all three systems; `src/posix/file_ops_posix.cpp` holds the path rules for macOS/Linux (system folders, the user's own top folders, mount points, anything that runs: by extension or by the executable bit, autostart folders and shell start-up files). `delete_to_recycle_bin` uses the Trash (NSFileManager / GIO; never a permanent delete), `open_path` NSWorkspace / GIO, and the clipboard NSPasteboard or the X server directly (Wayland still needs wl-clipboard). Unpacking keeps the executable bit, and on macOS the download quarantine mark. The speech runtime downloads are unpacked by the same code (`Options::make_links`, relative targets without `..` only), so no system `tar` is used.
 
+### Screen capture and screen reading on macOS / Linux
+Same tools, schemas and tiers as Windows (`screenshot`, `screen_record`, `stop_recording`, `open_last_capture`,
+`read_screen`, `look_at_screen`) and the same spoken "screen record ... then do ..." handling. Shared half:
+`src/posix/capture_unix.cpp`; Qt indicator, region overlay and clipboard: `src/qt/capture_ui.cpp`.
+* macOS: ScreenCaptureKit, AVAssetWriter (H.264/AAC MP4), ImageIO, Vision. Needs Screen Recording permission; screen
+  capture needs macOS 12.3, system sound 13. The app's own windows are kept out of monitor/region captures.
+* Linux X11: XShm/XGetImage, XRandR, XComposite (covered windows), PulseAudio/PipeWire monitor for system sound. No
+  system encoder or OCR can be relied on, so minih264 + vo-aacenc + minimp4 and Tesseract (English only, model embedded)
+  are compiled in. X11 cannot keep the indicator or HUD cards out of a capture.
+* Linux Wayland: the XDG Screenshot and ScreenCast portals (libpipewire loaded at run time). The desktop's dialog picks
+  what is captured, so monitor/window names cannot be honoured, and a region cannot be recorded (only screenshot).
+
 ### System tools on macOS / Linux
 Timers (`timer_tools.cpp`, shared with Windows), `list_processes` / `end_process` (/proc, libproc), and the device tools: logic in `src/posix/system_tools.cpp` (same names, schemas and tiers as Windows), OS calls in `src/linux/system_linux.cpp` + `pulse_linux.cpp` and `src/mac/system_mac.mm`. No helper programs (wpctl, pactl, amixer, playerctl, loginctl, osascript volume and pmset are gone). Linux: PulseAudio protocol (libpulse loaded at run time; `libpulse-dev` to build), logind, NetworkManager, BlueZ, MPRIS, GSettings, DDC/CI over /dev/i2c. macOS: CoreAudio, CoreWLAN, IOKit, Apple events; screen lock, appearance, brightness and Bluetooth power use private system frameworks looked up at run time. Not available: per-app volume and hibernate on macOS, switching dark mode outside GNOME/Cinnamon on Linux, winget. Shutdown and restart wait 15 s for "cancel"; quitting the app drops a pending one.
 

@@ -381,6 +381,24 @@ Same as M18.
 
 ---
 
+## Manual QA script — screen capture and reading (macOS, Linux X11, Linux Wayland)
+
+Status: **builds-only** on real desktops. CI runs the MP4/PNG encoders and OCR headlessly, and screenshot + recording on
+Xvfb; no capture has been made on a real desktop, and the macOS and Wayland capture paths have never run.
+
+| # | Do | Expect |
+|---|---|---|
+| SC1 | macOS, first time: "take a screenshot" | Permission message; after enabling Screen Recording and restarting, a PNG in Pictures/VoiceController, without HUD cards. |
+| SC2 | "screen record, then open the calculator" | REC indicator with timer, the action runs, the recording stops; the MP4 in Videos (Movies)/VoiceController plays with system sound. |
+| SC3 | "screen record with my microphone", then the Stop button | Both system sound and voice, in sync; a card says where the file is. |
+| SC4 | "screenshot of a region", drag; repeat and press Esc | Only the region (check on a HiDPI and a second monitor); Esc saves nothing. |
+| SC5 | "record the Firefox window" and cover it with another window | Its own content is recorded (X11 needs libXcomposite); closing it ends the recording. |
+| SC6 | "screenshot and copy it to the clipboard" | Pasting into an image program gives the picture. |
+| SC7 | "open my last recording" | Opens in the default player. |
+| SC8 | "what does this window say", then "click on <word>" where clicking is available | Text is right (try a dark theme); coordinates match (macOS: points, also on Retina). |
+| SC9 | Wayland: SC1, SC2 and SC8 | The desktop asks what to share; declining gives a clear message; no extra screenshot file is left in Pictures. |
+| SC10 | Quit the app while recording | The MP4 is complete and playable. |
+
 ## Manual QA script — system tools (macOS and Linux, on real hardware)
 
 None of this can run in CI (it changes the machine). Note the desktop environment and hardware with each result.

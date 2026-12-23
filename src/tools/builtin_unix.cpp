@@ -26,6 +26,8 @@ void register_full_unix_tools(Registry& r) {
     register_desktop_control_tools(r);
     register_desktop_teach_tools(r);
     register_browser_tools_unix(r);
+    register_capture_tools(r);
+    register_screen_tools(r);
 }
 }  // namespace
 

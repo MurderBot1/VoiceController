@@ -102,7 +102,7 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-0 libdbus-1-dev \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
             libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
-            xvfb xauth libxtst-dev libxtst6 libx11-dev libxi-dev \
+            xvfb xauth libpipewire-0.3-dev libxext-dev libxtst-dev libxtst6 libx11-dev libxi-dev \
             patchelf desktop-file-utils file
 
       # Prebuilt Qt (aqt): Homebrew has no Qt bottle for the Intel runner and compiled Qt from source for hours.
@@ -158,7 +158,7 @@ jobs:
           fi
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel "$(getconf _NPROCESSORS_ONLN)"
 
       - name: Test (Linux, under Xvfb)
         if: matrix.kind == 'linux'

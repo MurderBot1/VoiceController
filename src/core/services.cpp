@@ -15,6 +15,8 @@
 #include "speech/speech_engine.h"
 #ifdef _WIN32
 #include "tools/capture_tools.h"
+#else
+#include "posix/capture_unix.h"
 #endif
 #include "util.h"
 
@@ -143,6 +145,8 @@ Services make_default_services() {
     };
 #ifdef _WIN32
     s.capture = tools::capture::windows_host();
+#else
+    s.capture = tools::capture::unix_host();
 #endif
     return s;
 }

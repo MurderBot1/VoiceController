@@ -38,7 +38,7 @@
 #include "posix/teach_unix.h"
 #include "hw/backend_select.h"
 #include "posix/env_path.h"
-#include "tools/plugins.h"
+#include "qt/capture_ui.h"
 #include "qt/confirm_dialog.h"
 #include "qt/hud_overlay.h"
 #include "qt/qt_frontend.h"
@@ -46,6 +46,7 @@
 #include "qt/teach_window.h"
 #include "qt/theme.h"
 #include "speech/speech_engine.h"
+#include "tools/plugins.h"
 #include "util.h"
 #include "version.h"
 
@@ -205,6 +206,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("VoiceController"));
     app.setQuitOnLastWindowClosed(false);
+    vc::qt::install_capture_ui();
 
     vc::Config cfg = vc::Config::load();
 
