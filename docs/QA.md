@@ -384,6 +384,23 @@ Same as M18.
 
 ---
 
+## Manual QA script — system tools (macOS and Linux, on real hardware)
+
+None of this can run in CI (it changes the machine). Note the desktop environment and hardware with each result.
+
+- **S1** Timer: "set a timer for one minute": card, chime, spoken; "snooze"; restart the app with one pending.
+- **S2** "set volume to 30", "mute", "play/pause" with a music app and with a browser video, "next track".
+- **S3** "list audio outputs", switch to a headset and back while music plays. Linux: "turn Spotify down to 20".
+- **S4** Brightness get/set on a laptop panel; an external monitor (Linux needs access to /dev/i2c-*, e.g. the `i2c` group).
+- **S5** "is Wi-Fi on", Bluetooth off and on, Wi-Fi off and on. macOS: accept the Bluetooth permission prompt.
+- **S6** "dark mode on/off/status" (Linux: GNOME, KDE should refuse to switch, Cinnamon).
+- **S7** "lock the screen".
+- **S8** "sleep"; "shut down", then "cancel the shutdown" within 15 s; then shut down and restart for real with an unsaved document open (it should be able to object).
+- **S9** "what is using the most memory/CPU"; end a scratch process of your own.
+- **S10** Linux: hibernate on a machine set up for it, otherwise a clear error.
+
+---
+
 ## Manual QA script — Windows (new work since the cross-platform project started)
 
 The Windows app's pre-existing features are `verified-by-human` in the matrix from earlier development (IMPL.MD).

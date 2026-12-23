@@ -66,26 +66,15 @@ struct ScrollSpec {
 };
 ScrollSpec parse_scroll(const json& args);
 
-// Volume backends.
-enum class VolumeBackend { Unknown, Wpctl, Pactl, Amixer };
-VolumeBackend choose_volume_backend(bool wpctl, bool pactl, bool amixer);
+// Volume state, and the status line every volume tool returns (same words as on Windows).
 struct VolumeState {
     int percent = 0;
     bool muted = false;
     bool ok = false;
 };
-VolumeState parse_wpctl_volume(const std::string& out);
-VolumeState parse_pactl_volume(const std::string& volume_out, const std::string& mute_out);
-VolumeState parse_amixer_volume(const std::string& out);
-VolumeState parse_mac_volume(const std::string& volume_out, const std::string& mute_out);
-Argv build_volume_get(VolumeBackend b);
-Argv build_volume_get_mute(VolumeBackend b);  // empty when one command returns both
-Argv build_volume_set(VolumeBackend b, int percent);
-Argv build_volume_mute(VolumeBackend b, bool mute);
 std::string volume_status_text(const VolumeState& st);
 
-// Media keys.
-std::string playerctl_verb(const std::string& action);
+// X11 keysym name of a media key, for players without MPRIS.
 std::string x11_media_keysym(const std::string& action);
 
 // Clipboard backends (Linux).
@@ -117,7 +106,6 @@ bool is_readonly_shell(const std::string& cmd);
 // Tool registration.
 void register_unix_common_tools(Registry& r);
 void register_unix_app_tools(Registry& r);
-void register_unix_system_tools(Registry& r);
 void register_unix_input_tools(Registry& r);
 
 }  // namespace vc::tools::uniximpl
