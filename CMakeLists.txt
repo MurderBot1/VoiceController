@@ -26,6 +26,7 @@ endif()
 include(cmake/libgit2.cmake)
 if(WIN32)
 include(cmake/miniz.cmake)
+include(cmake/libarchive.cmake)
 include(cmake/winget.cmake)
 endif()
 
@@ -43,7 +44,7 @@ list(FILTER VC_SOURCES EXCLUDE REGEX "src/(qt|mac|linux|posix)/")
 add_library(vc_core STATIC ${VC_SOURCES})
 target_include_directories(vc_core PUBLIC src ${CMAKE_BINARY_DIR}/generated ${sherpa_SOURCE_DIR}/include)
 target_include_directories(vc_core SYSTEM PRIVATE ${VC_WINGET_GEN})
-target_link_libraries(vc_core PUBLIC vc_libgit2 vc_miniz wbemuuid windowsapp)
+target_link_libraries(vc_core PUBLIC vc_libarchive vc_libgit2 vc_miniz wbemuuid windowsapp)
 target_sources(vc_core INTERFACE ${CMAKE_BINARY_DIR}/generated/winget_metadata.rc)  # into the exes that link it
 target_compile_definitions(vc_core PUBLIC SHERPA_ONNX_BUILD_SHARED_LIBS UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(vc_core PUBLIC nlohmann_json::nlohmann_json

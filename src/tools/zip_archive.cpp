@@ -10,6 +10,7 @@
 #include <cwctype>
 #include <set>
 
+#include "tools/archive.h"
 #include "util.h"
 
 namespace vc::zip {
@@ -73,7 +74,7 @@ std::string collect(const fs::path& source, std::vector<Item>& out, const std::a
         }
         const std::wstring rel = top + L"/" + p.lexically_relative(source).generic_wstring();
         out.push_back({p, dir ? rel + L"/" : rel, dir});
-        if (out.size() > Limits{}.max_entries) return "too many files";
+        if (out.size() > archive::Limits{}.max_entries) return "too many files";
     }
     return ec ? "could not read everything in " + show(source) : std::string();
 }
@@ -99,105 +100,7 @@ std::string write_zip(mz_zip_archive& z, const std::vector<Item>& items, const s
     return mz_zip_writer_finalize_archive(&z) ? std::string() : std::string("could not finish the zip");
 }
 
-// ---- extracting -----------------------------------------------------------------------------------------------
-
-struct Entry {
-    mz_uint index;
-    std::wstring name;
-    bool dir;
-    uint64_t size;
-    MZ_TIME_T time;
-};
-
-// Names without the UTF-8 flag are in the old DOS code page.
-std::wstring entry_name(const mz_zip_archive_file_stat& st) {
-    const UINT page = (st.m_bit_flag & 0x800) ? CP_UTF8 : 437;
-    const int n = MultiByteToWideChar(page, 0, st.m_filename, -1, nullptr, 0);
-    if (n <= 1) return {};
-    std::wstring w(n - 1, L'\0');
-    MultiByteToWideChar(page, 0, st.m_filename, -1, w.data(), n);
-    std::replace(w.begin(), w.end(), L'\\', L'/');
-    return w;
-}
-
-// Reads the whole directory and refuses the archive if anything in it is unsafe.
-std::string check(mz_zip_archive& z, uint64_t archive_size, const Limits& limits, std::vector<Entry>& out) {
-    const mz_uint n = mz_zip_reader_get_num_files(&z);
-    if (n > limits.max_entries) return "the archive holds too many files";
-    uint64_t total = 0;
-    std::set<std::wstring> files;
-    for (mz_uint i = 0; i < n; ++i) {
-        mz_zip_archive_file_stat st;
-        if (!mz_zip_reader_file_stat(&z, i, &st)) return "the archive is damaged";
-        // miniz cuts a name that does not fit its buffer.
-        if (mz_zip_reader_get_filename(&z, i, nullptr, 0) > sizeof(st.m_filename)) return "a file name in it is too long";
-        Entry e{i, entry_name(st), st.m_is_directory != 0, st.m_uncomp_size, st.m_time};
-        if (!safe_entry_name(e.name)) return "it holds a file name that is not safe to unpack: " + narrow(e.name);
-        const bool unix_link = (st.m_version_made_by >> 8) == 3 && ((st.m_external_attr >> 16) & 0170000) == 0120000;
-        if (unix_link) return "it holds a symbolic link, which is not unpacked";
-        if (st.m_is_encrypted) return "it is password protected";
-        if (!e.dir && !st.m_is_supported) return "it uses a compression method this app cannot read";
-        if (!e.dir) {
-            if (e.size > limits.max_total_bytes - total) return "it unpacks to more than is allowed";
-            total += e.size;
-            if (!files.insert(lower(e.name)).second) return "it holds the same file name twice: " + narrow(e.name);
-        }
-        out.push_back(std::move(e));
-    }
-    if (total > limits.ratio_floor_bytes && total / (std::max)(archive_size, uint64_t(1)) >= limits.max_ratio)
-        return "it unpacks to vastly more than its size (a possible zip bomb)";
-    return {};
-}
-
-struct Sink {
-    HANDLE h;
-    uint64_t left;
-    const std::atomic<bool>* cancel;
-};
-size_t write_chunk(void* opaque, mz_uint64, const void* data, size_t n) {
-    auto* s = static_cast<Sink*>(opaque);
-    DWORD written = 0;
-    // Never more than the directory promised, which is what the limits were checked against.
-    if (n > s->left || stopped(s->cancel) || !WriteFile(s->h, data, (DWORD)n, &written, nullptr) || written != n) return 0;
-    s->left -= n;
-    return n;
-}
-
-// Creates the folders above `p` (inside `root`), remembering the new ones.
-bool make_folders(const fs::path& root, const fs::path& rel, std::vector<fs::path>& made) {
-    fs::path at = root;
-    for (const auto& part : rel) {
-        if (part.empty()) continue;
-        at /= part;
-        std::error_code ec;
-        if (fs::create_directory(at, ec)) made.push_back(at);
-        else if (ec || !fs::is_directory(at, ec)) return false;
-    }
-    return true;
-}
 }  // namespace
-
-bool safe_entry_name(const std::wstring& name) {
-    if (name.empty() || name.front() == L'/' || name.size() > 1000) return false;
-    static const wchar_t* devices[] = {L"con", L"prn", L"aux", L"nul", L"conin$", L"conout$"};
-    size_t start = 0;
-    while (start < name.size()) {
-        size_t end = name.find(L'/', start);
-        if (end == std::wstring::npos) end = name.size();
-        const std::wstring part = name.substr(start, end - start);
-        start = end + 1;
-        if (part.empty() || part == L"." || part.back() == L'.' || part.back() == L' ') return false;  // "." also covers ".."
-        for (wchar_t c : part)
-            if (c < 32 || std::wcschr(L":*?\"<>|\\", c)) return false;
-        std::wstring stem = lower(part.substr(0, part.find(L'.')));
-        while (!stem.empty() && stem.back() == L' ') stem.pop_back();
-        for (const wchar_t* d : devices)
-            if (stem == d) return false;
-        if (stem.size() == 4 && (stem.starts_with(L"com") || stem.starts_with(L"lpt")) && std::wcschr(L"123456789\u00b9\u00b2\u00b3", stem[3]))
-            return false;
-    }
-    return true;
-}
 
 std::string create(const std::vector<fs::path>& sources, const fs::path& dest, const std::atomic<bool>* cancel) {
     std::vector<Item> items;
@@ -218,69 +121,6 @@ std::string create(const std::vector<fs::path>& sources, const fs::path& dest, c
     }
     if (!out.close() && error.empty()) error = "could not finish writing the zip";
     if (!error.empty()) fs::remove(dest, ec);  // the partial archive made above
-    return error;
-}
-
-std::string extract(const fs::path& archive, const fs::path& dest, const Limits& limits, const std::atomic<bool>* cancel) {
-    File in(archive, L"rb");
-    if (!in.f) return "could not read the archive";
-    std::error_code ec;
-    const uint64_t archive_size = fs::file_size(archive, ec);
-    mz_zip_archive z{};
-    if (ec || !mz_zip_reader_init_cfile(&z, in.f, archive_size, 0)) return "not a zip file, or a damaged one";
-    struct End {
-        mz_zip_archive* z;
-        ~End() { mz_zip_reader_end(z); }
-    } end{&z};
-
-    std::vector<Entry> entries;
-    if (auto e = check(z, archive_size, limits, entries); !e.empty()) return e;
-
-    std::vector<fs::path> folders, files;  // what this call created, so a failure can take exactly that away
-    const bool existed = fs::exists(dest, ec);
-    if (existed && !(fs::is_directory(dest, ec) && fs::is_empty(dest, ec))) return "the destination is not an empty folder";
-    if (!existed) {
-        if (!fs::create_directories(dest, ec) || ec) return "cannot create " + show(dest);
-        folders.push_back(dest);
-    }
-    uint64_t total = 0;
-    for (const auto& e : entries) total += e.dir ? 0 : e.size;
-    const fs::space_info space = fs::space(dest, ec);
-
-    std::string error;
-    if (!ec && space.available != static_cast<uintmax_t>(-1) && total > space.available) error = "there is not enough free space";
-    for (const auto& e : entries) {
-        if (!error.empty()) break;
-        if (stopped(cancel)) {
-            error = "stopped";
-            break;
-        }
-        const fs::path rel(e.name);
-        const fs::path to = dest / rel;
-        if (!make_folders(dest, e.dir ? rel : rel.parent_path(), folders)) {
-            error = "could not create the folder for " + narrow(e.name);
-            break;
-        }
-        if (e.dir) continue;
-        HANDLE h = CreateFileW(to.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) {
-            error = "could not create " + narrow(e.name);
-            break;
-        }
-        files.push_back(to);
-        Sink sink{h, e.size, cancel};
-        const bool ok = mz_zip_reader_extract_to_callback(&z, e.index, write_chunk, &sink, 0) && sink.left == 0;
-        if (ok && e.time > 0) {
-            const uint64_t ticks = (static_cast<uint64_t>(e.time) + 11644473600ull) * 10'000'000ull;
-            const FILETIME ft{static_cast<DWORD>(ticks), static_cast<DWORD>(ticks >> 32)};
-            SetFileTime(h, nullptr, nullptr, &ft);
-        }
-        CloseHandle(h);
-        if (!ok) error = stopped(cancel) ? std::string("stopped") : "could not unpack " + narrow(e.name) + " (damaged?)";
-    }
-    if (error.empty()) return {};
-    for (const auto& f : files) fs::remove(f, ec);
-    for (auto it = folders.rbegin(); it != folders.rend(); ++it) fs::remove(*it, ec);  // only empty folders go
     return error;
 }
 

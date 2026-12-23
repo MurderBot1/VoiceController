@@ -26,7 +26,7 @@ TEST(builtin_tools_start_no_helper_programs) {
     };
     const std::regex launch(
         R"((CreateProcess\w*|ShellExecute\w*|WinExec|_w?popen|_wsystem|std::system|run_process\w*|launch_detached|posix_spawn\w*)\s*\()");
-    const std::regex helper(R"rx((powershell(\.exe)?"?,? "?-|winget\.exe|tar\.exe|\bgh\.exe|\bgit\.exe|wmic|netsh|find_program\("(git|gh|winget)"))rx",
+    const std::regex helper(R"rx((powershell(\.exe)?"?,? "?-|winget\.exe|tar\.exe|7z\.exe|unrar\.exe|\bgh\.exe|\bgit\.exe|wmic|netsh|find_program\("(git|gh|winget)"))rx",
                             std::regex::icase);
     size_t files = 0;
     for (const auto& entry : fs::directory_iterator(fs::path(VC_SOURCE_DIR) / "src" / "tools")) {

@@ -32,7 +32,8 @@ bool install_pack(Backend b, const ProgressFn& progress, const std::atomic<bool>
 bool install_stt(const ProgressFn& progress, const std::atomic<bool>* cancel, std::string* err);
 bool install_tts(const ProgressFn& progress, const std::atomic<bool>* cancel, std::string* err);
 
-// Extract with the OS-bundled bsdtar. patterns: member globs (empty = everything); strip: leading path components to drop.
+// Extract a downloaded archive (Windows: the built-in unpacker; elsewhere: the system tar). patterns: member globs such as
+// "*.dll" (empty = everything); strip: leading path components to drop.
 bool extract_archive(const std::filesystem::path& archive, const std::filesystem::path& dest,
                      const std::vector<std::string>& patterns, int strip, const std::atomic<bool>* cancel,
                      std::string* err);

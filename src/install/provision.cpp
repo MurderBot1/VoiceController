@@ -7,6 +7,7 @@
 
 #include "net/hash.h"
 #include "net/http.h"
+#include "tools/archive.h"
 #include "util.h"
 
 namespace vc::provision {
@@ -124,44 +125,16 @@ bool tts_installed() {
 
 bool extract_archive(const fs::path& archive, const fs::path& dest, const std::vector<std::string>& patterns, int strip,
                      const std::atomic<bool>* cancel, std::string* err) {
-    wchar_t sysdir[MAX_PATH];
-    GetSystemDirectoryW(sysdir, MAX_PATH);
-    fs::path tar = fs::path(sysdir) / L"tar.exe";
-    std::error_code ec;
-    fs::create_directories(dest, ec);
-    std::wstring cmd = L"\"" + tar.wstring() + L"\" -xf \"" + archive.wstring() + L"\" -C \"" + dest.wstring() + L"\"";
-    if (strip > 0) cmd += L" --strip-components " + std::to_wstring(strip);
-    for (auto& p : patterns) cmd += L" \"" + widen(p) + L"\"";
-
-    STARTUPINFOW si{sizeof(si)};
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-    PROCESS_INFORMATION pi{};
-    std::wstring mutable_cmd = cmd;
-    if (!CreateProcessW(nullptr, mutable_cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-        if (err) *err = "cannot run tar.exe (Windows 10 1803+ is required)";
-        return false;
-    }
-    for (;;) {
-        DWORD w = WaitForSingleObject(pi.hProcess, 250);
-        if (w == WAIT_OBJECT_0) break;
-        if (cancel && cancel->load()) {
-            TerminateProcess(pi.hProcess, 1);
-            CloseHandle(pi.hProcess);
-            CloseHandle(pi.hThread);
-            if (err) *err = "cancelled";
-            return false;
-        }
-    }
-    DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-    if (code != 0) {
-        if (err) *err = "extraction failed (tar exit code " + std::to_string(code) + ")";
-        return false;
-    }
-    return true;
+    archive::Options options;
+    options.strip = strip;
+    options.cancel = cancel;
+    options.skip_links = true;
+    options.check_first = false;  // our own downloads, already checksummed; one pass over half a gigabyte is enough
+    if (!patterns.empty()) options.only_suffix = widen(patterns.front().substr(patterns.front().find_first_not_of('*')));
+    const std::string e = archive::extract(archive, dest, options);
+    if (e.empty()) return true;
+    if (err) *err = cancel && cancel->load() ? std::string("cancelled") : "extraction failed: " + e;
+    return false;
 }
 
 bool install_pack(Backend b, const ProgressFn& progress, const std::atomic<bool>* cancel, std::string* err) {

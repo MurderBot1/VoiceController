@@ -11,6 +11,7 @@
 #include "tools/builtin.h"
 #include "tools/file_ops.h"
 #include "tools/registry.h"
+#include "tools/archive.h"
 #include "tools/zip_archive.h"
 #include "util.h"
 
@@ -175,12 +176,13 @@ fs::path make_zip(const fs::path& at, const std::vector<std::pair<std::string, s
 }  // namespace
 
 namespace zip = vc::zip;
+namespace arc = vc::archive;
 
 TEST(zip_entry_names) {
-    for (const wchar_t* ok : {L"a.txt", L"dir/", L"dir/sub/b", L"..a", L"com10", L"console.txt"}) CHECK(zip::safe_entry_name(ok));
+    for (const wchar_t* ok : {L"a.txt", L"dir/", L"dir/sub/b", L"..a", L"com10", L"console.txt"}) CHECK(arc::safe_entry_name(ok));
     for (const wchar_t* bad : {L"", L"/etc/x", L"../x", L"a/../../x", L"a/..", L".", L"C:/x", L"a:stream", L"CON", L"nul.txt",
                                L"a/com1.log", L"trail.", L"trail ", L"a//b", L"a\\b", L"q?", L".. /x"})
-        CHECK(!zip::safe_entry_name(bad));
+        CHECK(!arc::safe_entry_name(bad));
 }
 
 TEST(zip_refuses_unsafe_archives_and_writes_nothing) {
@@ -188,31 +190,31 @@ TEST(zip_refuses_unsafe_archives_and_writes_nothing) {
     const fs::path out = d / "out";
     for (const char* name : {"../escape.txt", "..\\escape.txt", "ok/../../escape.txt", "c:\\escape.txt"}) {
         fs::path z = make_zip(d / "bad.zip", {{"fine.txt", "1"}, {name, "2"}});
-        CHECK(zip::extract(z, out).find("not safe") != std::string::npos);
+        CHECK(arc::extract(z, out).find("not safe") != std::string::npos);
         CHECK(!fs::exists(out) && !fs::exists(d / "escape.txt"));
         fs::remove(z);
     }
     fs::path twice = make_zip(d / "twice.zip", {{"a.txt", "1"}, {"A.TXT", "2"}});
-    CHECK(zip::extract(twice, out).find("twice") != std::string::npos && !fs::exists(out));
+    CHECK(arc::extract(twice, out).find("twice") != std::string::npos && !fs::exists(out));
 
     fs::path bomb = make_zip(d / "bomb.zip", {{"zeros", std::string(4 << 20, '\0')}});
-    zip::Limits strict;
-    strict.ratio_floor_bytes = 1 << 20;
-    CHECK(zip::extract(bomb, out, strict).find("bomb") != std::string::npos && !fs::exists(out));
-    zip::Limits small;
-    small.max_total_bytes = 1 << 20;
-    CHECK(!zip::extract(bomb, out, small).empty() && !fs::exists(out));
-    zip::Limits few;
-    few.max_entries = 1;
-    CHECK(!zip::extract(twice, out, few).empty() && !fs::exists(out));
+    arc::Options strict;
+    strict.limits.ratio_floor_bytes = 1 << 20;
+    CHECK(arc::extract(bomb, out, strict).find("bomb") != std::string::npos && !fs::exists(out));
+    arc::Options small;
+    small.limits.max_total_bytes = 1 << 20;
+    CHECK(!arc::extract(bomb, out, small).empty() && !fs::exists(out));
+    arc::Options few;
+    few.limits.max_entries = 1;
+    CHECK(!arc::extract(twice, out, few).empty() && !fs::exists(out));
 
     // A failure part-way takes away only what was unpacked.
     fs::path clash = make_zip(d / "clash.zip", {{"x/first.txt", "1"}, {"n", "2"}, {"n/inside.txt", "3"}});
     fs::create_directory(out);
-    CHECK(!zip::extract(clash, out).empty());
+    CHECK(!arc::extract(clash, out).empty());
     CHECK(fs::exists(out) && fs::is_empty(out));
     put(out / "keep.txt", "mine");
-    CHECK(zip::extract(bomb, out).find("not an empty folder") != std::string::npos);
+    CHECK(arc::extract(bomb, out).find("not an empty folder") != std::string::npos);
     CHECK(slurp(out / "keep.txt") == "mine");
 
     // Creating never replaces a file.
@@ -220,9 +222,9 @@ TEST(zip_refuses_unsafe_archives_and_writes_nothing) {
     CHECK(!zip::create({out}, d / "taken.zip").empty());
     CHECK(slurp(d / "taken.zip") == "mine");
     CHECK(zip::create({out}, d / "new.zip").empty());
-    CHECK(zip::extract(d / "new.zip", d / "again").empty() && slurp(d / "again" / "out" / "keep.txt") == "mine");
+    CHECK(arc::extract(d / "new.zip", d / "again").empty() && slurp(d / "again" / "out" / "keep.txt") == "mine");
     put(d / "junk.zip", "not a zip");
-    CHECK(!zip::extract(d / "junk.zip", d / "nothing").empty());
+    CHECK(!arc::extract(d / "junk.zip", d / "nothing").empty());
     fs::remove_all(d);
 }
 

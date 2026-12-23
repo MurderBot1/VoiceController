@@ -67,7 +67,7 @@ const std::vector<Group>& groups() {
          {"search_files", "read_file", "write_note", "create_folder", "move_files", "copy_files", "rename_file",
           "zip_files", "unzip_file", "open_path", "delete_to_recycle_bin", "organize_folder"},
          {"file", "folder", "directory", "directories", "document", "download", "desktop", "pdf", "zip", "unzip",
-          "archive", "extract", "compress", "move", "copy", "rename", "delete", "trash", "recycle", "organize",
+          "archive", "extract", "compress", "7z", "rar", "tar", "unrar", "move", "copy", "rename", "delete", "trash", "recycle", "organize",
           "organise", "sort", "tidy", "clean up", "note", "write down", "jot", "find", "where is", "where s",
           "search for", "picture", "photo", "screenshot", "spreadsheet", "resume"}},
         {"clipboard", "read and set the clipboard",
