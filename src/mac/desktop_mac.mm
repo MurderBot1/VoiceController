@@ -303,9 +303,9 @@ public:
             if (err) *err = kNoAccessibility;
             return out;
         }
+        std::vector<int> order;
         @autoreleasepool {
             // Applications front to back, from the window server's on-screen order.
-            std::vector<int> order;
             if (CFArrayRef info = CGWindowListCopyWindowInfo(
                     kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID)) {
                 for (NSDictionary* d in (NSArray*)info) {
