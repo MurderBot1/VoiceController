@@ -41,7 +41,7 @@ jobs:
 
       - name: Build (Linux / macOS)
         if: runner.os != 'Windows'
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel "$(getconf _NPROCESSORS_ONLN)"
 
       # Linux runs the whole suite under Xvfb so the X11 hotkey integration test (XTest key/button injection) is
       # exercised instead of skipped; Qt offscreen tests are built and run by unix-app.yml (which installs Qt 6).

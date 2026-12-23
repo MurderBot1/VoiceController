@@ -62,7 +62,7 @@ jobs:
           fi
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel "$(getconf _NPROCESSORS_ONLN)"
 
       - name: Test
         run: xvfb-run -a ctest --test-dir build --output-on-failure
@@ -149,7 +149,7 @@ jobs:
           fi
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel "$(getconf _NPROCESSORS_ONLN)"
 
       - name: Test
         run: ctest --test-dir build --output-on-failure

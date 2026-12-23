@@ -158,7 +158,7 @@ jobs:
           fi
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel "$(getconf _NPROCESSORS_ONLN)"
 
       - name: Test (Linux, under Xvfb)
         if: matrix.kind == 'linux'
