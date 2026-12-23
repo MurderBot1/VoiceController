@@ -18,6 +18,8 @@ void register_full_unix_tools(Registry& r) {
     uniximpl::register_unix_system_tools(r);
     uniximpl::register_unix_input_tools(r);
     register_browser_tools_unix(r);
+    register_capture_tools(r);
+    register_screen_tools(r);
 }
 }  // namespace
 

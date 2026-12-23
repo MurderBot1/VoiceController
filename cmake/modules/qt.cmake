@@ -49,6 +49,7 @@ endif()
 
 set(_vc_qt_sources
     src/qt/main_qt.cpp
+    src/qt/capture_ui.cpp src/qt/capture_ui.h
     src/qt/qt_frontend.cpp src/qt/qt_frontend.h
     src/qt/hud_overlay.cpp src/qt/hud_overlay.h
     src/qt/tray.cpp src/qt/tray.h
