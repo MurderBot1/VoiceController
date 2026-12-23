@@ -298,6 +298,13 @@ std::string do_type(const json& a) {
         if (FAILED(c.el->SetFocus())) activate(c.el.Get(), c.role, g_window);
         Sleep(120);
         what = label(c) + note;
+    } else {
+        ComPtr<IUIAutomation> ua = automation();
+        ComPtr<IUIAutomationElement> focused;
+        if (ua) ua->GetFocusedElement(&focused);
+        BOOL pw = FALSE;
+        if (focused && SUCCEEDED(focused->get_CurrentIsPassword(&pw)) && pw)
+            return "Error: refusing to type into a password field. Ask the user to type it themselves.";
     }
     if (a.value("clear", true)) { key_combo(VK_CONTROL, 'A'); Sleep(40); }
     send_text(widen(text));
