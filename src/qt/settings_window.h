@@ -29,6 +29,7 @@ class GeneralPage;
 class SkillsPage;
 class ConversationsPage;
 class MemoryPage;
+class ToolsPage;
 
 struct SettingsContext {
     Config* config = nullptr;             // live Config owned by the front end and shared with Assistant
@@ -37,6 +38,7 @@ struct SettingsContext {
     platform::HotkeyListener* hotkeys_override = nullptr;  // tests: use this listener instead of Assistant::hotkeys()
     std::function<void(bool)> set_autostart;               // A14 autostart hook (optional)
     std::function<void()> on_saved;                        // host hook after Save + apply_config (toast etc.)
+    std::function<void()> reload_tools;                    // re-read plugin manifests and mcp.json
 };
 
 class SettingsWindow : public QDialog {
@@ -84,12 +86,13 @@ private:
     QLabel* hint_ = nullptr;
     QPushButton* save_btn_ = nullptr;
     QPushButton* cancel_btn_ = nullptr;
-    QPushButton* nav_[4] = {nullptr, nullptr, nullptr, nullptr};
+    QPushButton* nav_[5] = {};
     QPushButton* theme_btns_[3] = {nullptr, nullptr, nullptr};
     GeneralPage* general_ = nullptr;
     SkillsPage* skills_ = nullptr;
     ConversationsPage* conversations_ = nullptr;
     MemoryPage* memory_ = nullptr;
+    ToolsPage* tools_ = nullptr;
 };
 
 }  // namespace vc::qt

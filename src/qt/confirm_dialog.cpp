@@ -2,6 +2,8 @@
 
 #include <QFont>
 #include <QFrame>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -87,6 +89,12 @@ ConfirmDialog::ConfirmDialog(const std::string& description, int timeout_ms, QWi
 
 void ConfirmDialog::showEvent(QShowEvent* event) {
     QDialog::showEvent(event);
+    if (!parentWidget()) {  // bottom right of the work area, like the Windows dialog (Wayland ignores positions)
+        if (const QScreen* s = QGuiApplication::primaryScreen()) {
+            const QRect area = s->availableGeometry();
+            move(area.right() - frameGeometry().width() - 16, area.bottom() - frameGeometry().height() - 16);
+        }
+    }
     if (!timer_started_ && timeout_ms_ > 0) {
         timer_started_ = true;
         timer_->start(timeout_ms_);

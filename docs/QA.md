@@ -384,6 +384,26 @@ Same as M18.
 
 ---
 
+## Manual QA script — macOS / Linux app parity (untested on hardware)
+
+**P1 — Keys.** Save an API key in Settings, restart, "Test connection" works with the field empty. A key saved by an
+older version is still found; on macOS answer the keychain prompt with "Always Allow". An ad-hoc signed build may ask
+again after an update. Linux without a secret service: the key lands in the 0600 file.
+
+**P2 — Active window.** Focus a text editor and ask "what window am I in?" (macOS needs Accessibility for the title; on
+Wayland only XWayland windows are seen). Set HUD monitor to "active window" on two monitors, one of them scaled.
+
+**P3 — Dictation.** Dictate "hello new line world" into a chat box: it adds a line and does not send. Switch windows
+right after releasing: "Nothing typed".
+
+**P4 — Settings and lifecycle.** Tools page lists tools, deletes a plugin tool, reloads MCP servers. Change the speech
+engine and Save: the app restarts (also from the AppImage). Log out during a screen recording: the file plays.
+
+**P5 — Started from Finder / login.** "Run the tests" for a project using a Homebrew tool, and an MCP server started with
+`npx`, both work. With Ollama.app installed but not running, "Download" starts it.
+
+---
+
 ## Manual QA script — Windows (new work since the cross-platform project started)
 
 The Windows app's pre-existing features are `verified-by-human` in the matrix from earlier development (IMPL.MD).

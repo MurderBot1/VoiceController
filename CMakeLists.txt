@@ -122,6 +122,11 @@ else()
     find_package(CURL REQUIRED)
     find_package(Threads REQUIRED)
     target_link_libraries(vc_portable_core PUBLIC CURL::libcurl Threads::Threads)
+    if(APPLE)  # API keys in the keychain
+        target_link_libraries(vc_portable_core PUBLIC "-framework Security" "-framework CoreFoundation")
+    else()     # libsecret is loaded at run time
+        target_link_libraries(vc_portable_core PUBLIC ${CMAKE_DL_LIBS})
+    endif()
     target_compile_options(vc_portable_core PUBLIC -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 endif()
 

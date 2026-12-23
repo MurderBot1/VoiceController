@@ -9,6 +9,9 @@
 #include "audio/recorder.h"
 #include "hw/gpu_detect.h"
 #include "install/provision.h"
+#ifndef _WIN32
+#include "posix/foreground.h"
+#endif
 #include "speech/speech_engine.h"
 #ifdef _WIN32
 #include "tools/capture_tools.h"
@@ -108,6 +111,10 @@ agent::RunContext capture_foreground_default() {
             ctx.foreground_process = narrow(std::filesystem::path(path).filename().wstring());
         CloseHandle(p);
     }
+#else
+    const auto f = platform::foreground_window();
+    ctx.foreground_title = f.title;
+    ctx.foreground_process = f.process;
 #endif
     return ctx;
 }
