@@ -1,5 +1,5 @@
-// macOS built-in tools (A11 tools-unix): apps/windows (osascript + System Events), volume/mute/media keys,
-// CGEventPost input, lock screen. Pure builders/parsers are in namespace vc::tools::uniximpl so tests can link them.
+// macOS built-in tools (A11 tools-unix): apps/windows (osascript + System Events), CGEventPost input
+// (volume, media keys and lock are in system_mac.mm). Pure builders/parsers are in namespace vc::tools::uniximpl so tests can link them.
 #include <ApplicationServices/ApplicationServices.h>
 #include <libproc.h>
 
@@ -163,25 +163,6 @@ void post_key(CGEventSourceRef src, CGKeyCode code, bool down, CGEventFlags flag
     CFRelease(ev);
 }
 
-void post_media_key(int nx_key) {
-    // System-defined event (NX_SYSDEFINED = 14): field 14 holds data1 = (nx_key << 16) | (state << 8), where
-    // state 0xA is key-down and 0xB is key-up. (Same encoding as IOKit's NX_KEYTYPE_* media key events.)
-    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
-    if (!src) src = CGEventSourceCreate(kCGEventSourceStateCombinedSessionState);
-    if (!src) return;
-    for (int down = 1; down >= 0; --down) {
-        CGEventRef ev = CGEventCreate(src);
-        if (!ev) continue;
-        CGEventSetType(ev, (CGEventType)14);
-        int64_t data1 = ((int64_t)nx_key << 16) | ((down ? 0xA : 0xB) << 8);
-        CGEventSetIntegerValueField(ev, (CGEventField)14, data1);
-        CGEventPost(kCGHIDEventTap, ev);
-        CFRelease(ev);
-        usleep(20000);
-    }
-    CFRelease(src);
-}
-
 }  // namespace
 
 namespace uniximpl {
@@ -206,22 +187,6 @@ std::string mac_app_alias(const std::string& name) {
 }
 
 Argv build_mac_open_app_argv(const std::string& app) { return {"open", "-a", app}; }
-
-Argv build_mac_set_volume_argv(int percent) {
-    int p = std::clamp(percent, 0, 100);
-    Argv a = {"osascript", "-e", "set volume output volume " + std::to_string(p)};
-    if (p > 0) {
-        a.push_back("-e");
-        a.push_back("set volume output muted false");
-    }
-    return a;
-}
-
-Argv build_mac_set_mute_argv(bool mute) {
-    return {"osascript", "-e", std::string("set volume output muted ") + (mute ? "true" : "false")};
-}
-
-Argv build_mac_lock_argv() { return {"pmset", "displaysleepnow"}; }
 
 std::vector<WindowEntry> parse_mac_window_list(const std::string& out) {
     std::vector<WindowEntry> res;
@@ -413,77 +378,6 @@ void register_unix_app_tools(Registry& r) {
                return "Asked " + std::to_string(ok_count) + " window(s) of '" + name + "' to close";
            },
            nullptr});
-}
-
-void register_unix_system_tools(Registry& r) {
-    auto read_volume = []() -> VolumeState {
-        std::string vol, mute;
-        if (!osascript_ok({"output volume of (get volume settings)"}, &vol)) return {};
-        osascript_ok({"output muted of (get volume settings)"}, &mute);
-        return parse_mac_volume(vol, mute);
-    };
-    auto set_mute = [](bool mute) { return run(build_mac_set_mute_argv(mute)).ok(); };
-
-    r.add({"get_volume", "Get the current system volume and mute state.", schema_object(json::object()), Tier::Safe,
-           [read_volume](const json&) -> std::string {
-               auto st = read_volume();
-               return st.ok ? volume_status_text(st) : "Error: could not read the system volume";
-           },
-           nullptr});
-
-    r.add({"set_volume",
-           "Set the system volume to an absolute level (0-100) or change it relatively. Use `delta` for 'a bit louder/quieter' (e.g. +10 / -10).",
-           schema_object({{"level", prop_int("Absolute volume 0-100")}, {"delta", prop_int("Relative change, -100 to 100")}}),
-           Tier::Safe,
-           [read_volume](const json& a) -> std::string {
-               auto cur = read_volume();
-               if (!cur.ok) return "Error: could not read the system volume";
-               double target = cur.percent;
-               if (a.contains("level") && a["level"].is_number()) target = a["level"].get<double>();
-               else if (a.contains("delta") && a["delta"].is_number()) target += a["delta"].get<double>();
-               else return "Error: give either level or delta";
-               int t = (int)std::lround(std::clamp(target, 0.0, 100.0));
-               if (!run(build_mac_set_volume_argv(t)).ok()) return "Error: could not set the system volume";
-               VolumeState st = cur;
-               st.percent = t;
-               if (t > 0) st.muted = false;
-               return volume_status_text(st);
-           },
-           nullptr});
-
-    r.add({"toggle_mute", "Mute, unmute or toggle mute of the system audio.",
-           schema_object({{"action", prop_enum("mute, unmute or toggle (default toggle)", {"mute", "unmute", "toggle"})}}),
-           Tier::Safe,
-           [read_volume, set_mute](const json& a) -> std::string {
-               auto cur = read_volume();
-               if (!cur.ok) return "Error: could not read the system volume";
-               std::string act = a.value("action", "toggle");
-               bool want = act == "mute" ? true : act == "unmute" ? false : !cur.muted;
-               if (!set_mute(want)) return "Error: could not change mute";
-               return want ? "Muted" : "Unmuted";
-           },
-           nullptr});
-
-    r.add({"media_control", "Control media playback: play/pause, next track, previous track or stop.",
-           schema_object({{"action", prop_enum("Playback action", {"play_pause", "next", "previous", "stop"})}}, {"action"}),
-           Tier::Safe,
-           [](const json& a) -> std::string {
-               std::string act = a.value("action", "");
-               if (act != "play_pause" && act != "next" && act != "previous" && act != "stop")
-                   return "Unknown action '" + act + "'";
-               int key = mac_media_key_for(act);
-               if (key < 0) return "Error: the stop media key is not available on macOS";
-               post_media_key(key);
-               return "Sent " + act;
-           },
-           nullptr});
-
-    r.add({"lock_screen", "Lock the macOS session (requires the user's confirmation).", schema_object(json::object()),
-           Tier::Confirm,
-           [](const json&) -> std::string {
-               return run(build_mac_lock_argv()).ok() ? "Locked" : "Error: could not lock";
-           },
-           [](const json&) { return std::string("Lock this Mac"); }});
 }
 
 // ---- what is in front (for the input guard), through the Accessibility API --------------------------------------
