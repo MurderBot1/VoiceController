@@ -1,6 +1,6 @@
 #pragma once
-// Unpacking archives with the libarchive built into the app (Windows): zip, 7z, rar, tar (plain or compressed), cab,
-// iso, lha, cpio, ar, and single compressed files. Nothing is ever overwritten, links are never created, and by default
+// Unpacking archives with the libarchive built into the app: zip, 7z, rar, tar (plain or compressed), cab,
+// iso, lha, cpio, ar, and single compressed files. Nothing is ever overwritten, links are only created on request, and by default
 // an archive is checked as a whole before anything is written from it.
 #include <atomic>
 #include <cstdint>
@@ -25,6 +25,8 @@ struct Options {
     std::wstring only_suffix;  // unpack only files ending in this (e.g. L".dll")
     bool skip_links = false;   // leave links out instead of refusing the archive
     int* links_left_out = nullptr;  // with skip_links: how many extract() left out
+    // For our own downloads: create symbolic and hard links whose targets are relative and never go up ("..").
+    bool make_links = false;
     bool check_first = true;   // false skips the extra pass, for downloads already verified by checksum
     const std::atomic<bool>* cancel = nullptr;
 };
@@ -45,8 +47,8 @@ std::string list(const std::filesystem::path& archive, std::vector<Item>& out, c
 // "photos.tar.gz" -> "photos": the folder an archive is unpacked into by default.
 std::wstring base_name(const std::filesystem::path& archive);
 
-// Whether an entry name stays inside the folder it is unpacked to and means on Windows what it says: relative, no "..",
-// no drive or stream (":"), no device names, no trailing dots or spaces.
+// Whether an entry name stays inside the folder it is unpacked to: relative, no "..", no control characters. On Windows
+// it must also mean what it says: no drive or stream (":"), no device names, no trailing dots or spaces.
 bool safe_entry_name(const std::wstring& name);
 
 }  // namespace vc::archive

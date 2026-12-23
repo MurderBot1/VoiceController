@@ -1,6 +1,6 @@
 // macOS/Linux provisioning: downloads the sherpa-onnx runtime pack for this OS/arch and the STT/TTS models
 // (Windows uses src/install/provision.cpp). Same markers, model URLs and directory layout as Windows, so a data
-// directory copied between platforms keeps its models. Archives are extracted with the system `tar`.
+// directory copied between platforms keeps its models. Archives are unpacked with the built-in libarchive.
 #include "install/provision.h"
 
 #include <atomic>
@@ -9,7 +9,7 @@
 
 #include "net/hash.h"
 #include "net/http.h"
-#include "platform/process.h"
+#include "tools/archive.h"
 #include "util.h"
 
 namespace vc::provision {
@@ -214,39 +214,16 @@ bool tts_installed() {
 
 bool extract_archive(const fs::path& archive, const fs::path& dest, const std::vector<std::string>& patterns, int strip,
                      const std::atomic<bool>* cancel, std::string* err) {
-    if (cancel && cancel->load()) {
-        if (err) *err = "cancelled";
-        return false;
-    }
-    std::error_code ec;
-    fs::create_directories(dest, ec);
-    std::vector<std::string> argv = {"tar", "-x", "-f", archive.string(), "-C", dest.string()};
-    if (strip > 0) {
-        argv.push_back("--strip-components");
-        argv.push_back(std::to_string(strip));
-    }
-    for (auto& p : patterns) argv.push_back(p);
-    platform::ProcessOptions opt;
-    opt.timeout_ms = 30 * 60 * 1000;
-    opt.max_output = 2000;
-    auto r = platform::run_process(argv, opt);
-    if (cancel && cancel->load()) {
-        if (err) *err = "cancelled";
-        return false;
-    }
-    if (!r.started) {
-        if (err) *err = "cannot run tar: " + r.error;
-        return false;
-    }
-    if (r.timed_out) {
-        if (err) *err = "extraction timed out";
-        return false;
-    }
-    if (r.exit_code != 0) {
-        if (err) *err = "extraction failed (tar exit code " + std::to_string(r.exit_code) + ")";
-        return false;
-    }
-    return true;
+    archive::Options options;
+    options.strip = strip;
+    options.cancel = cancel;
+    options.make_links = true;     // the runtime packs name their libraries through symbolic links
+    options.check_first = false;   // our own downloads, already checksummed; one pass over half a gigabyte is enough
+    if (!patterns.empty()) options.only_suffix = widen(patterns.front().substr(patterns.front().find_first_not_of('*')));
+    const std::string e = archive::extract(archive, dest, options);
+    if (e.empty()) return true;
+    if (err) *err = cancel && cancel->load() ? std::string("cancelled") : "extraction failed: " + e;
+    return false;
 }
 
 bool install_pack(Backend b, const ProgressFn& progress, const std::atomic<bool>* cancel, std::string* err) {
@@ -266,7 +243,6 @@ bool install_pack(Backend b, const ProgressFn& progress, const std::atomic<bool>
     std::error_code ec;
     fs::remove_all(tmp, ec);
     fs::remove_all(dest, ec);
-    fs::create_directories(tmp, ec);
     // Packs contain <asset-name>/{lib,bin,include} (the -lib assets only lib/): strip the top directory, then
     // collect every shared library into the flat pack directory.
     if (!extract_archive(archive, tmp, {}, 1, cancel, err)) {

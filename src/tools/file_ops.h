@@ -1,11 +1,13 @@
 #pragma once
-// Logic behind the file management tools (Windows): path resolving, safety checks, no-overwrite move/copy and the
+// Logic behind the file management tools (each OS): path resolving, safety checks, no-overwrite move/copy and the
 // organise-by-type planner. Kept apart from the tool registration so it can be unit tested.
 #include <filesystem>
 #include <string>
 #include <vector>
 
 namespace vc::tools::fileops {
+
+bool exists_any(const std::filesystem::path& p);  // includes broken links
 
 std::filesystem::path known_folder_path(const std::string& name);  // "documents", "downloads", ... ; empty if unknown
 

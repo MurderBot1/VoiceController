@@ -5,5 +5,8 @@ FetchContent_Declare(miniz
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(miniz)
 add_library(vc_miniz STATIC ${miniz_SOURCE_DIR}/miniz.c)
+if(NOT WIN32)
+    set_target_properties(vc_miniz PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)  # not the 90 libgit2 leaves in the cache
+endif()
 target_include_directories(vc_miniz SYSTEM PUBLIC ${miniz_SOURCE_DIR})
 target_compile_definitions(vc_miniz PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES PRIVATE _CRT_SECURE_NO_WARNINGS)

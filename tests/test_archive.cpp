@@ -38,7 +38,11 @@ using Setup = std::function<void(struct archive*)>;
 fs::path make(const fs::path& at, const Setup& setup, const std::vector<Member>& members) {
     struct archive* a = archive_write_new();
     setup(a);
+#ifdef _WIN32
     CHECK(archive_write_open_filename_w(a, at.c_str()) == ARCHIVE_OK);
+#else
+    CHECK(archive_write_open_filename(a, at.c_str()) == ARCHIVE_OK);
+#endif
     for (const auto& m : members) {
         struct archive_entry* e = archive_entry_new();
         archive_entry_set_pathname_utf8(e, m.name.c_str());
@@ -189,3 +193,30 @@ TEST(archive_refuses_unsafe_tar_and_7z) {
     CHECK(!arc::extract(bomb, d / "out", small).empty() && !fs::exists(d / "out"));
     fs::remove_all(d);
 }
+
+#ifndef _WIN32
+// The speech runtime packs name their libraries through symbolic links; only our own downloads get them.
+TEST(archive_makes_safe_links_when_asked) {
+    const fs::path d = scratch();
+    const Setup tar = [](struct archive* a) { archive_write_set_format_pax_restricted(a), archive_write_add_filter_bzip2(a); };
+    const fs::path pack = make(d / "pack.tar.bz2", tar, {{"p/lib/libx.so", "", AE_IFLNK, "libx.so.1"}, {"p/lib/libx.so.1", "code"}});
+    arc::Options o;
+    o.make_links = true;
+    o.strip = 1;
+    CHECK(arc::extract(pack, d / "out", o).empty());
+    CHECK(fs::is_symlink(d / "out" / "lib" / "libx.so") && slurp(d / "out" / "lib" / "libx.so") == "code");
+
+    for (const char* target : {"../../escape", "/etc/passwd", "a/../../b"}) {
+        const fs::path bad = make(d / "bad.tar.bz2", tar, {{"fine", "1"}, {"way-out", "", AE_IFLNK, target}});
+        arc::Options links;
+        links.make_links = true;
+        CHECK(arc::extract(bad, d / "none", links).find("unsafe") != std::string::npos && !fs::exists(d / "none"));
+    }
+    // Nothing is ever written through a link: the file with that name wins and the link is refused.
+    const fs::path through = make(d / "through.tar.bz2", tar, {{"dir", "", AE_IFLNK, "other"}, {"dir/file", "x"}});
+    arc::Options links;
+    links.make_links = true;
+    CHECK(!arc::extract(through, d / "none", links).empty() && !fs::exists(d / "none"));
+    fs::remove_all(d);
+}
+#endif

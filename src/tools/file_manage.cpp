@@ -1,5 +1,6 @@
 // File management: create_folder, move_files, copy_files, rename_file, zip_files, unzip_file, open_path,
 // delete_to_recycle_bin, organize_folder. Nothing here ever overwrites an existing file.
+#ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -7,22 +8,127 @@
 #include <wrl/implements.h>
 
 #include <thread>
+#endif
 
 #include "tools/archive.h"
 #include "tools/builtin.h"
 #include "tools/cancel.h"
 #include "tools/file_ops.h"
+#include "tools/file_platform.h"
+#ifdef _WIN32
 #include "tools/win_util.h"
+#endif
 #include "tools/zip_archive.h"
 #include "util.h"
 
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 
 namespace vc::tools {
 namespace fs = std::filesystem;
 namespace {
+std::string show(const fs::path& p) { return narrow(wide(p)); }
+}  // namespace
 
-std::string show(const fs::path& p) { return narrow(p.wstring()); }
+#ifdef _WIN32
+namespace {
+// ---- Recycle Bin ----------------------------------------------------------------------------------------------
+
+
+// Aborts any item the shell would delete permanently (too big for the bin, network or some removable drives).
+class RecycleOnly : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IFileOperationProgressSink> {
+public:
+    bool refused = false;
+    int deleted = 0;
+    IFACEMETHODIMP PreDeleteItem(DWORD flags, IShellItem*) override {
+        if (flags & TSF_DELETE_RECYCLE_IF_POSSIBLE) return S_OK;
+        refused = true;
+        return E_ABORT;
+    }
+    IFACEMETHODIMP PostDeleteItem(DWORD, IShellItem*, HRESULT hr, IShellItem*) override {
+        if (SUCCEEDED(hr)) ++deleted;
+        return S_OK;
+    }
+    IFACEMETHODIMP StartOperations() override { return S_OK; }
+    IFACEMETHODIMP FinishOperations(HRESULT) override { return S_OK; }
+    IFACEMETHODIMP PreRenameItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+    IFACEMETHODIMP PostRenameItem(DWORD, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    IFACEMETHODIMP PreMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
+    IFACEMETHODIMP PostMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    IFACEMETHODIMP PreCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
+    IFACEMETHODIMP PostCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    IFACEMETHODIMP PreNewItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+    IFACEMETHODIMP PostNewItem(DWORD, IShellItem*, LPCWSTR, LPCWSTR, DWORD, HRESULT, IShellItem*) override { return S_OK; }
+    IFACEMETHODIMP UpdateProgress(UINT, UINT) override { return S_OK; }
+    IFACEMETHODIMP ResetTimer() override { return S_OK; }
+    IFACEMETHODIMP PauseTimer() override { return S_OK; }
+    IFACEMETHODIMP ResumeTimer() override { return S_OK; }
+};
+
+std::string recycle_items(const std::vector<fs::path>& paths) {
+    std::string result;
+    std::thread([&] {  // the shell wants a single-threaded apartment
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) { result = "Error: COM unavailable"; return; }
+        {
+            ComPtr<IFileOperation> op;
+            auto sink = Microsoft::WRL::Make<RecycleOnly>();
+            if (FAILED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&op))) ||
+                FAILED(op->SetOperationFlags(FOF_NO_UI | FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE))) {
+                result = "Error: the Recycle Bin is unavailable";
+            } else {
+                for (const auto& p : paths) {
+                    ComPtr<IShellItem> item;
+                    if (FAILED(SHCreateItemFromParsingName(p.c_str(), nullptr, IID_PPV_ARGS(&item))) ||
+                        FAILED(op->DeleteItem(item.Get(), sink.Get()))) {
+                        result = "Error: cannot delete " + show(p);
+                        break;
+                    }
+                }
+                if (result.empty()) {
+                    HRESULT hr = op->PerformOperations();
+                    if (sink->refused)
+                        result = "Error: that item cannot go to the Recycle Bin (too large or on a drive without one), so it was not deleted";
+                    else if (FAILED(hr))
+                        result = "Error: deleting failed (it may be in use)";
+                    else
+                        result = "Moved " + std::to_string(paths.size()) + " item(s) to the Recycle Bin";
+                }
+            }
+        }
+        CoUninitialize();
+    }).join();
+    return result;
+}
+
+}  // namespace
+
+namespace fileplatform {
+
+std::string recycle(const std::vector<fs::path>& paths) { return recycle_items(paths); }
+
+bool open_item(const fs::path& p) {
+    auto rc = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", p.c_str(), nullptr, p.parent_path().c_str(), SW_SHOWNORMAL));
+    return rc > 32;
+}
+
+bool opens_without_asking(const fs::path& p) {
+    std::error_code ec;
+    if (!fs::exists(p, ec) || fs::is_directory(p, ec)) return true;
+    fs::path real = fs::weakly_canonical(p, ec);
+    return !fileops::is_executable_type(p) && !fileops::is_executable_type(real);
+}
+
+}  // namespace fileplatform
+#endif
+
+namespace {
+
+
+
+#ifndef _WIN32
+std::string clip(const std::string& s, size_t n) { return s.size() <= n ? s : s.substr(0, n) + "..."; }
+#endif
 
 // The "sources" argument (a list; a single string is tolerated).
 std::vector<std::string> source_list(const json& a) {
@@ -108,73 +214,6 @@ std::string describe_transfer(const json& a, const char* verb) {
            (dest.empty() ? a.value("destination", "") : show(dest)) + ":" + list_lines(names, 8);
 }
 
-// ---- Recycle Bin ----------------------------------------------------------------------------------------------
-
-// Aborts any item the shell would delete permanently (too big for the bin, network or some removable drives).
-class RecycleOnly : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IFileOperationProgressSink> {
-public:
-    bool refused = false;
-    int deleted = 0;
-    IFACEMETHODIMP PreDeleteItem(DWORD flags, IShellItem*) override {
-        if (flags & TSF_DELETE_RECYCLE_IF_POSSIBLE) return S_OK;
-        refused = true;
-        return E_ABORT;
-    }
-    IFACEMETHODIMP PostDeleteItem(DWORD, IShellItem*, HRESULT hr, IShellItem*) override {
-        if (SUCCEEDED(hr)) ++deleted;
-        return S_OK;
-    }
-    IFACEMETHODIMP StartOperations() override { return S_OK; }
-    IFACEMETHODIMP FinishOperations(HRESULT) override { return S_OK; }
-    IFACEMETHODIMP PreRenameItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
-    IFACEMETHODIMP PostRenameItem(DWORD, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
-    IFACEMETHODIMP PreMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
-    IFACEMETHODIMP PostMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
-    IFACEMETHODIMP PreCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
-    IFACEMETHODIMP PostCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
-    IFACEMETHODIMP PreNewItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
-    IFACEMETHODIMP PostNewItem(DWORD, IShellItem*, LPCWSTR, LPCWSTR, DWORD, HRESULT, IShellItem*) override { return S_OK; }
-    IFACEMETHODIMP UpdateProgress(UINT, UINT) override { return S_OK; }
-    IFACEMETHODIMP ResetTimer() override { return S_OK; }
-    IFACEMETHODIMP PauseTimer() override { return S_OK; }
-    IFACEMETHODIMP ResumeTimer() override { return S_OK; }
-};
-
-std::string recycle(const std::vector<fs::path>& paths) {
-    std::string result;
-    std::thread([&] {  // the shell wants a single-threaded apartment
-        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) { result = "Error: COM unavailable"; return; }
-        {
-            ComPtr<IFileOperation> op;
-            auto sink = Microsoft::WRL::Make<RecycleOnly>();
-            if (FAILED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&op))) ||
-                FAILED(op->SetOperationFlags(FOF_NO_UI | FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE))) {
-                result = "Error: the Recycle Bin is unavailable";
-            } else {
-                for (const auto& p : paths) {
-                    ComPtr<IShellItem> item;
-                    if (FAILED(SHCreateItemFromParsingName(p.c_str(), nullptr, IID_PPV_ARGS(&item))) ||
-                        FAILED(op->DeleteItem(item.Get(), sink.Get()))) {
-                        result = "Error: cannot delete " + show(p);
-                        break;
-                    }
-                }
-                if (result.empty()) {
-                    HRESULT hr = op->PerformOperations();
-                    if (sink->refused)
-                        result = "Error: that item cannot go to the Recycle Bin (too large or on a drive without one), so it was not deleted";
-                    else if (FAILED(hr))
-                        result = "Error: deleting failed (it may be in use)";
-                    else
-                        result = "Moved " + std::to_string(paths.size()) + " item(s) to the Recycle Bin";
-                }
-            }
-        }
-        CoUninitialize();
-    }).join();
-    return result;
-}
-
 // ---- zip ------------------------------------------------------------------------------------------------------
 
 std::string zip_files(const json& a) {
@@ -188,16 +227,16 @@ std::string zip_files(const json& a) {
     fs::path dest;
     if (d.empty()) {
         dest = sources[0];
-        dest.replace_extension(L".zip");
+        dest.replace_extension(".zip");
         dest = fileops::unique_path(dest);
     } else {
         dest = fileops::resolve_path(d, error);
         if (dest.empty()) return error;
-        if (to_lower(show(dest.extension())) != ".zip") dest += L".zip";
+        if (to_lower(show(dest.extension())) != ".zip") dest += ".zip";
     }
     if (fs::exists(dest, ec)) return "Error: " + show(dest) + " already exists (nothing is overwritten)";
     if (!fs::is_directory(dest.parent_path(), ec)) return "Error: destination folder does not exist";
-    if (fileops::in_system_area(dest)) return "Error: writing into Windows or Program Files is not allowed";
+    if (fileops::in_system_area(dest)) return std::string("Error: ") + fileplatform::kSystemWrite;
     for (const auto& s : sources)
         if (fs::is_directory(s, ec) && fileops::is_inside(dest, s)) return "Error: the zip cannot be inside a folder being zipped";
     if (auto e = zip::create(sources, dest, t_cancel); !e.empty()) return "Error: zipping failed: " + e;
@@ -235,14 +274,19 @@ std::string unzip_file(const json& a) {
     std::string d = a.value("destination", "");
     fs::path dest;
     if (d.empty()) {
-        dest = fileops::unique_path(source.parent_path() / archive::base_name(source));
+        fs::path name = to_path(archive::base_name(source));
+#ifndef _WIN32
+        // "Tool.app.zip" is unpacked into a plain folder holding the app, not into something that looks like one.
+        if (fileops::is_executable_type(name)) name += " files";
+#endif
+        dest = fileops::unique_path(source.parent_path() / name);
     } else {
         dest = fileops::resolve_path(d, error);
         if (dest.empty()) return error;
         if (fs::exists(dest, ec) && !(fs::is_directory(dest, ec) && fs::is_empty(dest, ec)))
             return "Error: " + show(dest) + " is not empty. Choose a new folder so nothing is overwritten";
     }
-    if (fileops::in_system_area(dest)) return "Error: writing into Windows or Program Files is not allowed";
+    if (fileops::in_system_area(dest)) return std::string("Error: ") + fileplatform::kSystemWrite;
     if (fileops::is_risky_destination(dest)) return "Error: archives are not extracted into the Startup folder";
     int links = 0;
     options.skip_links = true;
@@ -261,7 +305,7 @@ void register_file_manage_tools(Registry& r) {
                std::string error;
                fs::path p = fileops::resolve_path(a.value("path", ""), error);
                if (p.empty()) return error;
-               if (fileops::in_system_area(p)) return "Error: writing into Windows or Program Files is not allowed";
+               if (fileops::in_system_area(p)) return std::string("Error: ") + fileplatform::kSystemWrite;
                std::error_code ec;
                if (fs::exists(p, ec)) return fs::is_directory(p, ec) ? "That folder already exists: " + show(p) : "Error: a file has that name";
                fs::create_directories(p, ec);
@@ -290,12 +334,12 @@ void register_file_manage_tools(Registry& r) {
                if (p.empty()) return error;
                if (name.empty() || name.find_first_of("\\/:*?\"<>|") != std::string::npos || name.back() == '.')
                    return "Error: invalid new name";
-               auto e = fileops::move_item(p, p.parent_path() / widen(name));
+               auto e = fileops::move_item(p, p.parent_path() / to_path(widen(name)));
                return e.empty() ? "Renamed to " + name : "Error: " + e;
            },
            [](const json& a) { return "Rename " + a.value("path", "") + " to " + a.value("new_name", ""); },
            [](const json& a) {  // ask only when the new name turns it into something that runs
-               return !fileops::is_risky_destination(fs::path(widen(trim(a.value("new_name", "")))));
+               return !fileops::is_risky_destination(to_path(widen(trim(a.value("new_name", "")))));
            }});
 
     r.add({"zip_files", "Compress files or folders into a new .zip file. Never overwrites.",
@@ -313,7 +357,9 @@ void register_file_manage_tools(Registry& r) {
                          {"archive"}),
            Tier::Moderate, unzip_file, nullptr});
 
-    r.add({"open_path", "Open a file with its default app, or open a folder in Explorer. Programs and scripts need the user's confirmation.",
+    r.add({"open_path",
+           std::string("Open a file with its default app, or open a folder in ") + fileplatform::kFileManager +
+               ". Programs and scripts need the user's confirmation.",
            schema_object({{"path", prop_string(where)}}, {"path"}), Tier::Confirm,
            [](const json& a) -> std::string {
                std::string error;
@@ -321,20 +367,17 @@ void register_file_manage_tools(Registry& r) {
                if (p.empty()) return error;
                std::error_code ec;
                if (!fs::exists(p, ec)) return "Error: not found: " + show(p);
-               auto rc = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", p.c_str(), nullptr, p.parent_path().c_str(), SW_SHOWNORMAL));
-               return rc > 32 ? "Opened " + show(p) : "Error: Windows could not open it";
+               return fileplatform::open_item(p) ? "Opened " + show(p) : "Error: could not open it";
            },
            [](const json& a) { return "Run " + a.value("path", "") + " (a program or script)"; },
            [](const json& a) {
                std::string error;
                fs::path p = fileops::resolve_path(a.value("path", ""), error);
-               std::error_code ec;
-               if (p.empty() || !fs::exists(p, ec) || fs::is_directory(p, ec)) return true;
-               fs::path real = fs::weakly_canonical(p, ec);
-               return !fileops::is_executable_type(p) && !fileops::is_executable_type(real);
+               return p.empty() || fileplatform::opens_without_asking(p);
            }});
 
-    r.add({"delete_to_recycle_bin", "Delete files or folders by moving them to the Recycle Bin (recoverable). Never deletes permanently.",
+    r.add({"delete_to_recycle_bin",
+           std::string("Delete files or folders by moving them to the ") + fileplatform::kTrash + " (recoverable). Never deletes permanently.",
            schema_object({{"sources", prop_paths(where)}}, {"sources"}), Tier::Confirm,
            [](const json& a) -> std::string {
                std::vector<fs::path> paths;
@@ -345,7 +388,7 @@ void register_file_manage_tools(Registry& r) {
                    if (!fs::exists(fs::symlink_status(p, ec))) return "Error: not found: " + show(p);
                    if (fileops::is_protected_item(p)) return "Error: that is a protected system or user folder: " + show(p);
                }
-               return recycle(paths);
+               return fileplatform::recycle(paths);
            },
            [](const json& a) {
                std::vector<std::string> names;
@@ -355,7 +398,7 @@ void register_file_manage_tools(Registry& r) {
                    std::error_code ec;
                    names.push_back(p.empty() ? s : show(p) + (fs::is_directory(p, ec) ? "  (folder and everything in it)" : ""));
                }
-               return "Move " + std::to_string(names.size()) + " item(s) to the Recycle Bin:" + list_lines(names, 10);
+               return "Move " + std::to_string(names.size()) + " item(s) to the " + fileplatform::kTrash + ":" + list_lines(names, 10);
            }});
 
     r.add({"organize_folder",

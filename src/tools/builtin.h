@@ -19,8 +19,8 @@ void register_routine_tools(Registry&);
 void register_dev_tools(Registry&);  // project folders, git, CI, build/test (all platforms)
 void register_timer_tools(Registry&);  // timers and reminders (all platforms)
 void register_screen_tools(Registry&);  // Windows: read_screen, look_at_screen
+void register_file_manage_tools(Registry&);  // create, move, copy, zip, unzip, open, trash, organise (all platforms)
 // Windows only.
-void register_file_manage_tools(Registry&);
 void register_device_tools(Registry&);
 void register_process_tools(Registry&);
 bool is_valid_package_id(const std::string& id);

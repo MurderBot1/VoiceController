@@ -14,6 +14,23 @@ namespace vc {
 std::wstring widen(const std::string& s);
 std::string narrow(const std::wstring& s);
 
+// Paths to and from wide text. On macOS/Linux this goes through UTF-8: the standard library's own conversion depends on
+// the C locale there and fails on anything but ASCII in some versions.
+inline std::wstring wide(const std::filesystem::path& p) {
+#ifdef _WIN32
+    return p.wstring();
+#else
+    return widen(p.native());
+#endif
+}
+inline std::filesystem::path to_path(const std::wstring& s) {
+#ifdef _WIN32
+    return s;
+#else
+    return narrow(s);
+#endif
+}
+
 // Per-user data directory (created on demand):
 //   Windows %LOCALAPPDATA%\VoiceController
 //   macOS   ~/Library/Application Support/VoiceController
