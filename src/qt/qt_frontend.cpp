@@ -111,6 +111,10 @@ QtFrontend::~QtFrontend() {
 bool QtFrontend::is_dev_build() { return std::string(VC_VERSION_STRING) == "0.0.0"; }
 
 void QtFrontend::install_services(bool launched_for_update) {
+    core::services().detect_hardware = [this, detect = core::services().detect_hardware] {
+        hardware_ = detect ? detect() : HardwareInfo{};  // Settings shows the GPU and which local models fit
+        return hardware_;
+    };
     auto& host = core::services().host;
     host.relaunch = [this] { relaunch(); };
     host.history_changed = [this] {
@@ -144,6 +148,12 @@ void QtFrontend::shutdown() {
     }
 }
 
+void QtFrontend::settings_saved(bool backend_changed) {
+    apply_config();
+    toast(core::CardKind::Info, backend_changed ? "Restarting to apply the speech engine change..." : "Settings saved", "", 2);
+    if (backend_changed) relaunch();
+}
+
 void QtFrontend::quit() {
     if (quitting_.exchange(true)) return;
     emit quit_requested();
@@ -161,7 +171,8 @@ void QtFrontend::save_config() {
 // ---------------------------------------------------------------------------------------------------- core::Frontend
 
 void QtFrontend::show_card(const core::Card& card) {
-    hud_->show_card(card.id, card.kind, card.status, card.transcript, card.detail, HudOverlay::kHourMs, card.messages);
+    hud_->show_card(card.id, card.kind, card.status, card.transcript, card.detail,
+                    card.sticky ? 0 : HudOverlay::kHourMs, card.messages);
 }
 
 void QtFrontend::remove_card(int id) { hud_->remove_card(id); }
@@ -263,7 +274,11 @@ void QtFrontend::on_open_logs() {
 }
 
 void QtFrontend::relaunch() {
-    const QString exe = QCoreApplication::applicationFilePath();
+    QString exe = QCoreApplication::applicationFilePath();
+#ifdef Q_OS_LINUX
+    // Inside an AppImage the running file disappears with its mount; start the AppImage itself.
+    if (const QString image = qEnvironmentVariable("APPIMAGE"); !image.isEmpty()) exe = image;
+#endif
     if (!QProcess::startDetached(exe, QStringList{QStringLiteral("--restarted")}))
         log("relaunch failed: %s", exe.toLocal8Bit().constData());
     quit();
@@ -377,7 +392,7 @@ void QtFrontend::try_apply_pending_update() {
         apply_timer_->stop();
         return;
     }
-    if (!(assistant_ && assistant_->idle())) {  // busy: retry in a minute
+    if (!(assistant_ && assistant_->idle() && !SettingsWindow::is_open())) {  // busy: retry in a minute
         apply_timer_->start(60 * 1000);
         return;
     }
