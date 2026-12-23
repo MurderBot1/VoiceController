@@ -22,6 +22,8 @@
 #include "platform/process.h"
 #include "platform/sysinfo.h"
 #include "tools/builtin.h"
+#include "tools/file_ops.h"
+#include "tools/file_platform.h"
 #include "util.h"
 
 #ifdef __APPLE__
@@ -622,64 +624,25 @@ bool open_target(const std::string& target) {
 #endif
 }
 
-fs::path home_dir() {
-    const char* h = std::getenv("HOME");
-    return fs::path(h && *h ? h : "/");
-}
-
-fs::path known_folder(const std::string& name) {
-    std::string n = to_lower(name);
-    fs::path h = home_dir();
-    static const char* known[] = {"documents", "downloads", "desktop", "pictures", "music", "videos"};
-    for (auto k : known) {
-        if (n == k) {
-            std::string dir = k;
-            if (n == "videos" && !fs::exists(h / "Videos")) dir = "movies";  // macOS calls it Movies
-            dir[0] = (char)std::toupper((unsigned char)dir[0]);
-            return h / dir;
-        }
-    }
-    return h;
-}
-
 fs::path resolve_folder(const std::string& folder) {
-    if (folder.empty()) return known_folder("");
-    std::string n = to_lower(folder);
-    if (n == "documents" || n == "downloads" || n == "desktop" || n == "pictures" || n == "music" || n == "videos")
-        return known_folder(n);
+    const fs::path home = fileops::known_folder_path("home");
+    if (folder.empty()) return home;
+    const fs::path known = fileops::known_folder_path(folder);
+    if (!known.empty()) return known;
     fs::path p = folder;
     std::error_code ec;
-    return fs::is_directory(p, ec) ? p : known_folder("");
+    return fs::is_directory(p, ec) ? p : home;
 }
 
 std::string get_clipboard_text() {
-    std::string out;
-#ifdef __APPLE__
-    auto r = run({"pbpaste"});
-    if (!r.ok()) return "Error: could not read the clipboard";
-    out = r.output;
-#else
-    bool wayland = current_session() == Session::WaylandDesktop;
-    ClipboardBackend b = choose_clipboard_backend(wayland, command_on_path("wl-paste"), command_on_path("xclip"),
-                                                  command_on_path("xsel"));
-    if (b == ClipboardBackend::Unknown) return "Error: no clipboard tool found (install wl-clipboard or xclip)";
-    auto r = run(build_clipboard_get(b));
-    if (!r.ok()) return "The clipboard has no text";
-    out = r.output;
-#endif
+    std::string out, error;
+    if (!fileplatform::read_clipboard(out, error)) return error;
     return out.empty() ? "The clipboard has no text" : clip_str(out, 2000);
 }
 
 std::string set_clipboard_text(const std::string& text) {
-#ifdef __APPLE__
-    return run({"pbcopy"}, text, 8000).ok() ? "Copied to the clipboard" : "Error: could not write the clipboard";
-#else
-    bool wayland = current_session() == Session::WaylandDesktop;
-    ClipboardBackend b = choose_clipboard_backend(wayland, command_on_path("wl-copy"), command_on_path("xclip"),
-                                                  command_on_path("xsel"));
-    if (b == ClipboardBackend::Unknown) return "Error: no clipboard tool found (install wl-clipboard or xclip)";
-    return run(build_clipboard_set(b), text, 8000).ok() ? "Copied to the clipboard" : "Error: could not write the clipboard";
-#endif
+    std::string error;
+    return fileplatform::write_clipboard(text, error) ? "Copied to the clipboard" : error;
 }
 
 std::string read_proc_file(const char* path) {
@@ -864,7 +827,12 @@ void register_unix_common_tools(Registry& r) {
                    if (ec) { ec.clear(); continue; }
                    if (std::chrono::steady_clock::now() > deadline || hits.size() >= 15) break;
                    std::string name = to_lower(it->path().filename().string());
-                   if (it.depth() > 6 || name == "library" || name == ".cache" || name == "node_modules" || name == ".git") {
+#ifdef __APPLE__
+                   const bool state = name == "library";  // like AppData on Windows
+#else
+                   const bool state = false;
+#endif
+                   if (it.depth() > 6 || state || name == ".cache" || name == "node_modules" || name == ".git") {
                        it.disable_recursion_pending();
                        continue;
                    }
@@ -898,7 +866,7 @@ void register_unix_common_tools(Registry& r) {
            [](const json& a) -> std::string {
                std::string text = a.value("text", "");
                if (text.empty()) return "Error: empty note";
-               fs::path dir = known_folder("documents") / "VoiceController Notes";
+               fs::path dir = fileops::known_folder_path("documents") / "VoiceController Notes";
                if (const char* o = std::getenv("VC_NOTES_DIR"); o && *o) dir = o;  // test/sandbox override
                std::error_code ec;
                fs::create_directories(dir, ec);

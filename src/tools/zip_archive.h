@@ -1,5 +1,5 @@
 #pragma once
-// Creating zip files with the miniz built into the app (Windows). Nothing is ever overwritten and links are never
+// Creating zip files with the miniz built into the app. Nothing is ever overwritten and links are never
 // followed. Unpacking, of zips and everything else, is in tools/archive.h.
 #include <atomic>
 #include <filesystem>

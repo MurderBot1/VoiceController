@@ -31,7 +31,7 @@ Linux (Ubuntu 22.04+ or similar):
 sudo apt-get install -y build-essential cmake pkg-config libcurl4-openssl-dev \
   qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins libgl1-mesa-dev libegl1-mesa-dev \
   libxkbcommon-dev libxkbcommon-x11-0 libdbus-1-dev libxtst-dev libx11-dev libxi-dev \
-  xvfb xauth patchelf desktop-file-utils file libglib2.0-dev
+  xvfb xauth patchelf desktop-file-utils file libglib2.0-dev libssl-dev zlib1g-dev
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVC_VERSION=0.0.0 -DVC_BUILD_QT=ON
 cmake --build build --parallel
 xvfb-run -a ctest --test-dir build --output-on-failure

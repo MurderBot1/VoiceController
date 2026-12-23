@@ -401,3 +401,24 @@ The two rows still `builds-only` on Windows are the new rebinding hook and UI (A
 5. Trigger voice commands with each binding and confirm log lines `PTT released after ... ms` and correct recording
    start/stop; verify capture UI screenshots in dark and light themes (no layout overflow with 3 chips).
 6. Save, restart the app, confirm the bindings persist in `config.json` (`push_to_talk.bindings`) and still fire.
+
+---
+
+## Manual QA — file tools on macOS and Linux (builds and unit tests in CI, untested on hardware)
+
+**FL1 — Trash.** Say "delete <a scratch file> in downloads", approve: it appears in the Trash and can be put back. On macOS,
+accept the Documents/Downloads/Desktop folder-access prompt the first time. Try a file on a USB stick: either it goes to
+that volume's Trash or it is reported as not deleted.
+
+**FL2 — Open.** "Open downloads" shows the file manager; "open <a PDF>" opens the viewer without asking; a script, a
+`.desktop` file or an app asks first and then starts.
+
+**FL3 — Clipboard.** Copy text by voice and paste it into another app; copy in another app and ask what is on the clipboard.
+Linux: once under X11, once under Wayland with and without `wl-clipboard` (without it, only XWayland can be reached).
+
+**FL4 — Unzip.** Unzip a downloaded `.app.zip` on macOS: the app starts, and Gatekeeper still checks it (quarantine is
+kept). Unzip an AES-password zip on both systems.
+
+**FL5 — First-run setup.** With an empty data folder, the speech runtime and models download and unpack, and speech works
+(the runtime libraries are reached through symbolic links).
+

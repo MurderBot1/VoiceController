@@ -1,6 +1,7 @@
 # libarchive (reading 7z, rar, tar, zip, cab, iso, ...) with the compression libraries it needs, all from pinned release
 # archives and linked statically. Every filter the app enables must be compiled in: libarchive otherwise runs a program
-# such as "gzip -d" from the PATH. zlib is the copy bundled with libgit2, so there is only one in the exe.
+# such as "gzip -d" from the PATH. On Windows zlib is the copy bundled with libgit2, so there is only one in the exe;
+# macOS and Linux use the system's.
 FetchContent_Declare(libarchive
     URL https://github.com/libarchive/libarchive/releases/download/v3.8.12/libarchive-3.8.12.tar.gz
     URL_HASH SHA256=6f7a14d9988277aa115ef9b6c83a4aaae8e0ff0aa5861ed1e743dbd81f4d7454
@@ -40,6 +41,7 @@ function(vc_add_libarchive)
         ${b}/compress.c ${b}/decompress.c ${b}/bzlib.c)
     target_include_directories(vc_bzip2 PUBLIC ${b})
     target_compile_definitions(vc_bzip2 PRIVATE _CRT_SECURE_NO_WARNINGS)
+    set_target_properties(vc_bzip2 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
     set(XZ_NLS OFF)  # translations of the command line tools, which are not built
     set(XZ_DOC OFF)
@@ -57,8 +59,12 @@ function(vc_add_libarchive)
     function(vc_preset name value)
         set(${name} "${value}" CACHE INTERNAL "")
     endfunction()
-    vc_preset(ZLIB_INCLUDE_DIR ${libgit2_SOURCE_DIR}/deps/zlib)
-    vc_preset(ZLIB_LIBRARY vc_libgit2)
+    if(WIN32)
+        vc_preset(ZLIB_INCLUDE_DIR ${libgit2_SOURCE_DIR}/deps/zlib)
+        vc_preset(ZLIB_LIBRARY vc_libgit2)
+    else()
+        find_package(ZLIB REQUIRED)
+    endif()
     vc_preset(BZIP2_INCLUDE_DIR ${b})
     vc_preset(BZIP2_LIBRARIES vc_bzip2)
     vc_preset(BZIP2_NEED_PREFIX 1)
@@ -79,6 +85,12 @@ function(vc_add_libarchive)
             NETTLE MBEDTLS LZO)
         set(ENABLE_${off} OFF)
     endforeach()
+    if(NOT WIN32)
+        set(ENABLE_ICONV ON)  # part of the C library (Linux) or the system (macOS): old zip names are CP437
+        if(NOT APPLE)
+            set(ENABLE_OPENSSL ON)  # AES-encrypted zips; Windows and macOS have this built in
+        endif()
+    endif()
     add_subdirectory(${libarchive_SOURCE_DIR} ${libarchive_BINARY_DIR} EXCLUDE_FROM_ALL)
     add_library(vc_libarchive INTERFACE)
     target_link_libraries(vc_libarchive INTERFACE archive_static)
