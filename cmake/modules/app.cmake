@@ -1,0 +1,20 @@
+# App-level OS glue for macOS/Linux: the active window and the PATH of a GUI process.
+list(APPEND VC_UNIX_SOURCES src/posix/env_path.cpp)
+if(APPLE)
+    enable_language(OBJCXX)
+    list(APPEND VC_UNIX_SOURCES src/mac/foreground_mac.mm)
+    list(APPEND VC_UNIX_LIBS "-framework AppKit" "-framework ApplicationServices")
+else()
+    # Compiled with X11 when tools.cmake finds it (VC_HAVE_X11); empty otherwise.
+    list(APPEND VC_UNIX_SOURCES src/linux/foreground_linux.cpp)
+endif()
+
+function(_vc_app_define_tests)
+    if(TARGET vc_unix_platform AND NOT TARGET vc_app_unix_tests)
+        add_executable(vc_app_unix_tests tests/test_main.cpp tests/unix/test_app_unix.cpp)
+        target_link_libraries(vc_app_unix_tests PRIVATE vc_unix_platform)
+        target_include_directories(vc_app_unix_tests PRIVATE tests)
+        add_test(NAME vc_app_unix_tests COMMAND vc_app_unix_tests)
+    endif()
+endfunction()
+cmake_language(DEFER CALL _vc_app_define_tests)

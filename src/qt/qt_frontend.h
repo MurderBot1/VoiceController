@@ -17,6 +17,7 @@
 #include "core/frontend.h"
 #include "core/frontend_ext.h"
 #include "hw/backend_select.h"
+#include "hw/gpu_detect.h"
 #include "qt/hud_overlay.h"
 #include "qt/tray.h"
 
@@ -49,6 +50,9 @@ public:
 
     // Re-read theme-independent display settings after the Settings window saved a new Config.
     void apply_config();
+    // The Settings window saved: apply, say so, and restart when the speech engine choice changed.
+    void settings_saved(bool backend_changed);
+    const HardwareInfo& hardware() const { return hardware_; }
     // Cancel dialogs/workers and stop accepting confirmations (called just before Assistant::shutdown()).
     void shutdown();
     // Quit the application event loop (tray Quit, setup cancelled, update restart).
@@ -91,6 +95,7 @@ private:
     static bool is_dev_build();
 
     Config& cfg_;
+    HardwareInfo hardware_;
     core::Assistant* assistant_ = nullptr;
     std::unique_ptr<HudOverlay> hud_;
     Tray tray_;

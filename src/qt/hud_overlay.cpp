@@ -1,4 +1,5 @@
 #include "qt/hud_overlay.h"
+#include "posix/foreground.h"
 
 #include <QCursor>
 #include <QEvent>
@@ -318,7 +319,21 @@ void HudOverlay::apply_input_mask() {
 
 void HudOverlay::position_on_screen() {
     QScreen* screen = nullptr;
-    if (monitor_ == "active") screen = QGuiApplication::screenAt(QCursor::pos());
+    if (monitor_ == "active") {
+        const auto front = platform::foreground_window();
+        if (front.width > 0) {
+            const QPoint centre(front.x + front.width / 2, front.y + front.height / 2);
+            for (QScreen* s : QGuiApplication::screens()) {
+#ifdef Q_OS_LINUX  // X11 reports device pixels; a screen's origin is in them too, its size is not
+                const QRect area(s->geometry().topLeft(), s->geometry().size() * s->devicePixelRatio());
+#else
+                const QRect area = s->geometry();
+#endif
+                if (area.contains(centre)) screen = s;
+            }
+        }
+        if (!screen) screen = QGuiApplication::screenAt(QCursor::pos());
+    }
     if (!screen) screen = QGuiApplication::primaryScreen();
     if (!screen) return;
     const QRect geo = screen->availableGeometry();

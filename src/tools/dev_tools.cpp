@@ -82,6 +82,13 @@ std::string resolve_program(const std::string& prog, const std::string& dir) {
 
 std::vector<std::string> default_editor(const std::string& dir) {
     std::string code = dev::find_program("code", path_of(dir));
+#ifdef __APPLE__
+    // VS Code only puts `code` on PATH when asked to.
+    std::error_code found;
+    if (const char* app = "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code";
+        code.empty() && fs::is_regular_file(app, found))
+        code = app;
+#endif
     if (code.empty()) return {};
 #ifdef _WIN32
     // code.cmd only forwards to Code.exe one folder up; starting that directly needs no cmd.exe.
