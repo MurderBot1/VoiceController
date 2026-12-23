@@ -6,12 +6,18 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMetaObject>
+#include <QSocketNotifier>
 #include <QString>
 #include <QTimer>
 
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <csignal>
 #include <chrono>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -30,6 +36,8 @@
 #include "core/assistant.h"
 #include "core/services.h"
 #include "hw/backend_select.h"
+#include "posix/env_path.h"
+#include "tools/plugins.h"
 #include "qt/confirm_dialog.h"
 #include "qt/hud_overlay.h"
 #include "qt/qt_frontend.h"
@@ -148,9 +156,29 @@ int run_show_confirm(QApplication& app, vc::Config& cfg) {
     return 0;
 }
 
+// Signing out, shutting down or `kill`: quit through the event loop, so a running recording is finished and saved
+// (the WM_ENDSESSION of the Windows app). The handler only writes a byte; the notifier does the work.
+int g_signal_fd[2] = {-1, -1};
+
+void on_terminate_signal(int) {
+    const char c = 1;
+    (void)!::write(g_signal_fd[0], &c, 1);
+}
+
+void quit_on_signals(QApplication& app) {
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, g_signal_fd) != 0) return;
+    auto* notifier = new QSocketNotifier(g_signal_fd[1], QSocketNotifier::Read, &app);
+    QObject::connect(notifier, &QSocketNotifier::activated, &app, [notifier] {
+        notifier->setEnabled(false);
+        QCoreApplication::quit();
+    });
+    for (int sig : {SIGTERM, SIGINT, SIGHUP}) std::signal(sig, on_terminate_signal);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    vc::platform::add_user_bin_dirs();  // before any thread exists
     std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) args.emplace_back(argv[i]);
 
@@ -218,9 +246,21 @@ int main(int argc, char** argv) {
         vc::qt::SettingsContext sctx;
         sctx.config = &cfg;
         sctx.assistant = &assistant;
-        sctx.on_saved = [&frontend] { frontend.apply_config(); };
+        sctx.hardware = &frontend.hardware();
+        auto engine = std::make_shared<std::string>(cfg.backend_override);
+        sctx.on_saved = [&frontend, &cfg, engine] {
+            const bool changed = *engine != cfg.backend_override;
+            *engine = cfg.backend_override;
+            frontend.settings_saved(changed);
+        };
+        sctx.reload_tools = [&assistant] {
+            vc::plugins::load_into(assistant.registry());
+            assistant.reload_mcp();
+        };
 #if defined(VC_HAVE_UNIX_UPDATER)
-        sctx.set_autostart = [](bool on) { vc::install::set_autostart(on); };
+        sctx.set_autostart = [](bool on) {
+            if (!on || !is_dev_build()) vc::install::set_autostart(on);  // never start a local build at login
+        };
 #endif
         vc::qt::SettingsWindow::set_context(std::move(sctx));
     }
@@ -233,6 +273,8 @@ int main(int argc, char** argv) {
     vc::log("VoiceController v%s started (%s)", VC_VERSION_STRING, is_dev_build() ? "dev build" : "installed");
 #if defined(VC_HAVE_UNIX_UPDATER)
     std::thread([] { vc::install::cleanup_old_exe(); }).detach();
+    // The AppImage has no installer, so give it its application menu entry (the Start menu shortcut on Windows).
+    if (!is_dev_build() && qEnvironmentVariableIsSet("APPIMAGE")) vc::install::create_start_menu_shortcut();
 #endif
 
     // Dev-only `--say` bridge: receive typed commands from a second invocation (parity with WM_COPYDATA).
@@ -258,6 +300,7 @@ int main(int argc, char** argv) {
         }
     }
 
+    quit_on_signals(app);
     assistant.start();
     return app.exec();
 }

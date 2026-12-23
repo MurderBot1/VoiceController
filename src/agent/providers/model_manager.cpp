@@ -12,7 +12,8 @@
 #include "net/http.h"
 #include "util.h"
 #ifndef _WIN32
-#include "platform/process.h"
+#include "platform/detached.h"
+#include "tools/dev_projects.h"
 #endif
 
 namespace vc::ollama_mgr {
@@ -150,14 +151,22 @@ bool ensure_ready(const std::string& url, const std::function<void(const std::st
 #ifndef _WIN32
     // macOS/Linux: we do not auto-install Ollama (package managers / the official script need privileges and a
     // terminal). If the binary exists, start `ollama serve` detached; otherwise explain how to install it.
-    platform::ProcessOptions po;
-    po.timeout_ms = 5000;
-    if (platform::run_process({"sh", "-c", "command -v ollama"}, po).exit_code != 0) {
+    std::string exe = dev::find_program("ollama", {});
+#ifdef __APPLE__
+    // The downloaded app carries its own server and may not have put a command on PATH.
+    std::error_code ec;
+    if (const char* app = "/Applications/Ollama.app/Contents/Resources/ollama"; exe.empty() && fs::exists(app, ec)) exe = app;
+#endif
+    if (exe.empty()) {
         if (err) *err = "Ollama is not installed. Install it from https://ollama.com/download and run `ollama serve`.";
         return false;
     }
     say("Starting Ollama...");
-    platform::run_process({"sh", "-c", "nohup ollama serve >/dev/null 2>&1 &"}, po);
+    std::string start_error;
+    if (!platform::launch_detached({exe, "serve"}, "", start_error)) {
+        if (err) *err = start_error;
+        return false;
+    }
     if (wait_running(url, 30, cancel)) return true;
     if (err) *err = "Ollama is installed but did not start";
     return false;

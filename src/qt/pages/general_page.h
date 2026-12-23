@@ -50,6 +50,8 @@ public:
     QCheckBox* speak_check() const { return speak_; }
     QCheckBox* suppress_check() const { return suppress_; }
     QCheckBox* autostart_check() const { return autostart_; }
+    QCheckBox* screenshots_check() const { return screenshots_; }
+    QLineEdit* github_token_edit() const { return github_token_; }
     QLabel* test_status_label() const { return test_status_; }
     QString status_text() const;
     bool download_active() const { return downloading_; }
@@ -112,6 +114,8 @@ private:
     QCheckBox* speak_ = nullptr;
     QCheckBox* suppress_ = nullptr;
     QCheckBox* autostart_ = nullptr;
+    QCheckBox* screenshots_ = nullptr;
+    QLineEdit* github_token_ = nullptr;
     QLabel* detected_ = nullptr;
 };
 
