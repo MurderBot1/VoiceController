@@ -131,9 +131,7 @@ struct Assistant::Impl {
 
         start_hotkeys();
         start_routine_triggers();
-#ifdef _WIN32  // the timer tools exist on Windows only
         tools::timers::start([this](const tools::timers::Alert& a) { ui.post([this, a] { show_alert(a); }); });
-#endif
         mcp.reload();  // MCP servers from mcp.json connect in the background
 
         bool components = provision && provision->pack_installed(Backend::Cpu) && provision->stt_installed() &&

@@ -461,6 +461,9 @@ Same tools, schemas and tiers as Windows (`screenshot`, `screen_record`, `stop_r
 * Linux Wayland: the XDG Screenshot and ScreenCast portals (libpipewire loaded at run time). The desktop's dialog picks
   what is captured, so monitor/window names cannot be honoured, and a region cannot be recorded (only screenshot).
 
+### System tools on macOS / Linux
+Timers (`timer_tools.cpp`, shared with Windows), `list_processes` / `end_process` (/proc, libproc), and the device tools: logic in `src/posix/system_tools.cpp` (same names, schemas and tiers as Windows), OS calls in `src/linux/system_linux.cpp` + `pulse_linux.cpp` and `src/mac/system_mac.mm`. No helper programs (wpctl, pactl, amixer, playerctl, loginctl, osascript volume and pmset are gone). Linux: PulseAudio protocol (libpulse loaded at run time; `libpulse-dev` to build), logind, NetworkManager, BlueZ, MPRIS, GSettings, DDC/CI over /dev/i2c. macOS: CoreAudio, CoreWLAN, IOKit, Apple events; screen lock, appearance, brightness and Bluetooth power use private system frameworks looked up at run time. Not available: per-app volume and hibernate on macOS, switching dark mode outside GNOME/Cinnamon on Linux, winget. Shutdown and restart wait 15 s for "cancel"; quitting the app drops a pending one.
+
 ## 14. Cross-platform release (macOS / Linux + Windows rebinding) — as built
 
 The cross-platform work (agents A01–A15) is merged on top of the Windows feature set. Summary of what was added:

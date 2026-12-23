@@ -33,7 +33,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libcurl4-openssl-dev pkg-config \
             xvfb xauth libx11-dev libxi-dev libpipewire-0.3-dev libxext-dev libxtst-dev \
-            libglib2.0-dev
+            libglib2.0-dev libpulse-dev
 
       - name: Configure (Linux / macOS)
         if: runner.os != 'Windows'
