@@ -453,8 +453,9 @@ that volume's Trash or it is reported as not deleted.
 **FL3 — Clipboard.** Copy text by voice and paste it into another app; copy in another app and ask what is on the clipboard.
 Linux: once under X11, once under Wayland with and without `wl-clipboard` (without it, only XWayland can be reached).
 
-**FL4 — Unzip.** Unzip a downloaded `.app.zip` on macOS: the app starts, and Gatekeeper still checks it (quarantine is
-kept). Unzip an AES-password zip on both systems.
+**FL4 — Unzip.** Unzip a downloaded simple `.app.zip` on macOS: the app starts, and Gatekeeper still checks it (quarantine
+is kept). Apps with embedded frameworks use symbolic links, which `unzip_file` leaves out (as on Windows) and reports:
+those do not run. Unzip an AES-password zip on both systems.
 
 **FL5 — First-run setup.** With an empty data folder, the speech runtime and models download and unpack, and speech works
 (the runtime libraries are reached through symbolic links).
