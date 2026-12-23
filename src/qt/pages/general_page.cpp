@@ -317,6 +317,14 @@ GeneralPage::GeneralPage(const Config& cfg, const HardwareInfo& hw, platform::Ho
         text->setObjectName(QStringLiteral("hint"));
         text->setWordWrap(true);
         l->addWidget(text);
+        screenshots_ = new QCheckBox(QStringLiteral("Send screenshot images to cloud AI"), privacy);
+        screenshots_->setObjectName(QStringLiteral("screenshotsCheck"));
+        l->addWidget(screenshots_);
+        // For private repositories (git_pull, ci_status). Kept in the secret store, never in config.json or logs.
+        github_token_ = new QLineEdit(privacy);
+        github_token_->setObjectName(QStringLiteral("githubTokenEdit"));
+        github_token_->setEchoMode(QLineEdit::Password);
+        l->addWidget(github_token_);
     }
     right_col->addWidget(privacy);
     right_col->addStretch(1);
@@ -363,7 +371,7 @@ GeneralPage::GeneralPage(const Config& cfg, const HardwareInfo& hw, platform::Ho
     connect(update_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         if (!loading_) emit changed();
     });
-    for (QCheckBox* c : {speak_, suppress_, autostart_}) {
+    for (QCheckBox* c : {speak_, suppress_, autostart_, screenshots_}) {
         connect(c, &QCheckBox::toggled, this, [this](bool) {
             if (!loading_) emit changed();
         });
@@ -409,6 +417,11 @@ void GeneralPage::load(const Config& cfg) {
     speak_->setChecked(cfg.tts_enabled);
     suppress_->setChecked(cfg.suppress_default_action);
     autostart_->setChecked(cfg.autostart);
+    screenshots_->setChecked(cfg.send_screenshots_to_cloud);
+    github_token_->clear();
+    github_token_->setPlaceholderText(secrets::has_key("github")
+                                          ? QStringLiteral("GitHub token saved ('remove' deletes it)")
+                                          : QStringLiteral("GitHub token (private repos, optional)"));
     binding_->set_bindings(platform::Binding::parse_list(cfg.ptt_bindings));
     dictation_->set_bindings(platform::Binding::parse_list(cfg.dictation_bindings));
     update_dictation_clash();
@@ -437,6 +450,9 @@ void GeneralPage::apply_to(Config& cfg) {
     cfg.tts_enabled = speak_->isChecked();
     cfg.suppress_default_action = suppress_->isChecked();
     cfg.autostart = autostart_->isChecked();
+    cfg.send_screenshots_to_cloud = screenshots_->isChecked();
+    if (const std::string gh = trim(github_token_->text().trimmed().toStdString()); !gh.empty())
+        secrets::set_key("github", to_lower(gh) == "remove" ? "" : gh);
 }
 
 void GeneralPage::update_dictation_clash() {

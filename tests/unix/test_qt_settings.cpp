@@ -356,6 +356,13 @@ TEST(qt_settings_pages_and_theme_preview_cancel) {
         CHECK(w.skills_page()->skill_count() >= 2);
         w.set_page(2);
         CHECK(w.current_page() == 2);
+        w.set_page(4);  // Tools: every built-in tool is listed
+        CHECK(w.current_page() == 4);
+        {
+            auto* list = w.findChild<QListWidget*>(QStringLiteral("toolsList"));
+            CHECK(list && list->count() > 10);
+        }
+        CHECK(!w.general_page()->screenshots_check()->isChecked());  // off unless asked for
         w.set_page(99);  // clamps
         CHECK(w.current_page() == 0);
 

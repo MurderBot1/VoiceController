@@ -17,6 +17,7 @@
 #include "qt/pages/memory_page.h"
 #include "qt/pages/page_style.h"
 #include "qt/pages/skills_page.h"
+#include "qt/pages/tools_page.h"
 #include "qt/theme.h"
 #include "util.h"
 #include "version.h"
@@ -78,9 +79,9 @@ SettingsWindow::SettingsWindow(SettingsContext ctx, bool first_run, QWidget* par
 
     auto* nav_group = new QButtonGroup(this);
     nav_group->setExclusive(true);
-    const char* nav_names[4] = {"Settings", "Skills", "Conversations", "Memory"};
-    const char* nav_objects[4] = {"navSettings", "navSkills", "navConversations", "navMemory"};
-    for (int i = 0; i < 4; ++i) {
+    const char* nav_names[5] = {"Settings", "Skills", "Conversations", "Memory", "Tools"};
+    const char* nav_objects[5] = {"navSettings", "navSkills", "navConversations", "navMemory", "navTools"};
+    for (int i : {0, 1, 4, 2, 3}) {  // Tools sits under Skills, as on Windows; page numbers stay put
         auto* b = new QPushButton(QString::fromLatin1(nav_names[i]), sidebar);
         b->setObjectName(QStringLiteral("nav"));
         b->setProperty("navId", i);
@@ -144,6 +145,8 @@ SettingsWindow::SettingsWindow(SettingsContext ctx, bool first_run, QWidget* par
     stack_->addWidget(conversations_);
     memory_ = new MemoryPage(stack_);
     stack_->addWidget(memory_);
+    tools_ = new ToolsPage(ctx_.reload_tools, stack_);
+    stack_->addWidget(tools_);
     content->addWidget(stack_, 1);
 
     auto* footer = new QHBoxLayout();
@@ -236,10 +239,10 @@ void SettingsWindow::preview_theme(const std::string& mode) {
 }
 
 void SettingsWindow::set_page(int page) {
-    if (page < 0 || page > 3) page = 0;
+    if (page < 0 || page > 4) page = 0;
     page_ = page;
     stack_->setCurrentIndex(page);
-    for (int i = 0; i < 4; ++i) nav_[i]->setChecked(i == page);
+    for (int i = 0; i < 5; ++i) nav_[i]->setChecked(i == page);
 
     if (page == 0) {
         title_->setText(first_run_ ? QStringLiteral("Welcome to VoiceController") : QStringLiteral("Settings"));
@@ -253,6 +256,12 @@ void SettingsWindow::set_page(int page) {
             QStringLiteral("Teach the assistant reusable behaviours. Enabled skills are applied to every request."));
         hint_->setText(QStringLiteral("Skills are saved with the Save skill button."));
         skills_->reload();
+    } else if (page == 4) {
+        title_->setText(QStringLiteral("Tools"));
+        subtitle_->setText(QStringLiteral(
+            "Everything the assistant can do: built-in tools, your plugin tools and the tools of your MCP servers."));
+        hint_->setText(QStringLiteral("This list is read-only. Plugin tools can be deleted here."));
+        tools_->reload();
     } else if (page == 3) {
         title_->setText(QStringLiteral("Memory"));
         subtitle_->setText(QStringLiteral("What the assistant remembers about you, and your routines."));

@@ -440,6 +440,14 @@ Built-in tools use code inside the app, never a helper program (`tests/test_no_e
 ### Desktop control on macOS and Linux
 `src/posix/desktop_tools.cpp`, `app_control_unix.cpp` and `teach_unix.cpp` carry the same tool names, schemas, tiers and guards as the Windows apps / input / layout / app-control / teach tools, over one interface (`src/posix/desktop.h`): `src/mac/desktop_mac.mm` (Accessibility API, CoreGraphics, AppKit) and `src/linux/desktop_linux.cpp` (X11 EWMH / XTest / XInput2, AT-SPI over D-Bus, the RemoteDesktop portal for keys on Wayland). No wmctrl, xdotool, wtype, ydotool, kdotool or AppleScript. Wayland does not let a program move, minimize or close other programs' native windows, click at screen positions in them or watch input, so those report a clear error there. Keep the guards in step with `app_control.cpp`.
 
+### macOS / Linux app parity
+- **Settings:** a Tools page (built-in, plugin and MCP tools; delete a plugin tool; reload) and, on the Privacy card, "Send screenshot images to cloud AI" and the GitHub token. The detected GPU is passed to Settings (local model fit badges). Saving says "Settings saved" and restarts when the speech engine changed.
+- **Active window** (`src/posix/foreground.h`): CoreGraphics + Accessibility on macOS, `_NET_ACTIVE_WINDOW` on X11, nothing for native Wayland windows. It feeds the agent's context, dictation's "did the focus move" check and "HUD on the active window's monitor". Dictated line breaks are Shift+Enter.
+- **API keys** use the Security framework and libsecret directly (no `security` / `secret-tool`), with the same attributes as before, so stored keys are still found.
+- **App behaviour:** timer cards stay until closed; a downloaded update waits while Settings is open; SIGTERM/SIGINT/SIGHUP quit through the event loop (a recording is finished); the AppImage relaunches itself and adds an application menu entry; local builds do not register at login; the confirm dialog opens bottom right.
+- **PATH:** an app started from Finder or a login entry gets the Homebrew, `/usr/local/bin`, `~/.local/bin` and `~/.cargo/bin` folders, for developer tools, plugins and MCP servers. VS Code is found in `/Applications` without its `code` command.
+- **Differences:** Ollama is not installed for you (only started); on Linux a password field is recognised only where accessibility (AT-SPI) reports it.
+
 ---
 
 **Keyboard input guard:** `type_text` / `press_hotkey` follow the `app_click` / `app_type` rules (`judge_text` / `judge_hotkey` in `src/tools/app_logic.h`, wrapper `src/tools/input_guard.h`): they are confirm tier with auto-approval, ask for terminals, submitting Enter, Delete outside text and risky buttons/dialogs, and refuse password fields. Linux only knows the front program (not the focused control), so Enter and Delete always ask there. All synthetic input on Windows carries `win_hotkey::kReplayMarker`, so the hotkey hooks ignore it.
