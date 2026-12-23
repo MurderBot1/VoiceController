@@ -33,8 +33,25 @@ namespace {
 
 void pause_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
-// A topmost window, red above and blue below (so an upside down picture shows), at the top centre of the primary
-// monitor: where the recording indicator appears, which must not be in the picture.
+// The first monitor that is not the main one, so the tests do not flash over whatever is being worked on. With one
+// monitor, that one.
+MONITORINFO test_monitor() {
+    MONITORINFO found{sizeof(found), {}, {}, 0};
+    GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &found);
+    EnumDisplayMonitors(
+        nullptr, nullptr,
+        [](HMONITOR m, HDC, LPRECT, LPARAM out) -> BOOL {
+            MONITORINFO mi{sizeof(mi), {}, {}, 0};
+            if (!GetMonitorInfoW(m, &mi) || (mi.dwFlags & MONITORINFOF_PRIMARY)) return TRUE;
+            *reinterpret_cast<MONITORINFO*>(out) = mi;
+            return FALSE;
+        },
+        reinterpret_cast<LPARAM>(&found));
+    return found;
+}
+
+// A topmost window, red above and blue below (so an upside down picture shows), at the top centre of that monitor:
+// where the recording indicator appears, which must not be in the picture.
 struct TestWindow {
     static constexpr int kW = 480, kH = 320;
     HWND hwnd = nullptr;
@@ -70,8 +87,7 @@ struct TestWindow {
             wc.hInstance = GetModuleHandleW(nullptr);
             wc.lpszClassName = L"VcCaptureTest";
             RegisterClassW(&wc);
-            MONITORINFO mi{sizeof(mi), {}, {}, 0};
-            GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
+            const MONITORINFO mi = test_monitor();
             const int x = (mi.rcWork.left + mi.rcWork.right - kW) / 2, y = mi.rcWork.top;
             hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, wc.lpszClassName, L"vc capture test window",
                                    WS_POPUP | WS_VISIBLE, x, y, kW, kH, nullptr, nullptr, wc.hInstance, nullptr);
