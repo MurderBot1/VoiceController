@@ -83,8 +83,8 @@ prompts on first use; restart the app after granting Accessibility/Input Monitor
   ```
   Key/click suppression is not available on evdev unless you opt in with `VC_EVDEV_SUPPRESS=1` (creates a uinput
   passthrough device).
-* **Helper binaries** for Linux tools: `xdotool`, `wmctrl`, `xprop`, `kdotool` (KDE Wayland), `wtype` / `ydotool`
-  (Wayland typing/hotkeys/scroll), `wpctl` or `pactl` or `amixer` (volume), `playerctl` (media), `wl-clipboard`
+* **Helper binaries** for Linux tools (windows, apps, typing and scrolling need none): `wpctl` or `pactl` or `amixer`
+  (volume), `playerctl` (media), `wl-clipboard`
   (`wl-copy`/`wl-paste`) or `xclip`/`xsel`, `loginctl`/`xdg-screensaver`, `gtk-launch`/`xdg-open`, `tar`. Each tool
   still registers if the helper is missing and returns a message telling you what to install.
 
@@ -164,11 +164,10 @@ The design and history are in [IMPL.MD](IMPL.MD); CMake fragments live in `cmake
 * Windows: make sure the chosen binding is not captured by another app; rebind in Settings → Controls.
 
 **Linux: a tool says a helper is missing** — install the package named in the error (see the helper list above); the
-tool remains registered and reports the error to the model. On Wayland, window listing/focus needs XWayland or
-`kdotool`; maximize and snap-window are not supported; typing/hotkeys need `wtype` (or `ydotool` + running
-`ydotoold`); scrolling needs `ydotool`; browser coordinate clicks are unavailable (AT-SPI actions still work when
-accessibility is enabled). The HUD stays on top only when `LayerShellQt` was present at build time, otherwise the
-compositor may keep other windows above it.
+tool remains registered and reports the error to the model. On Wayland, native windows can be listed and focused
+through accessibility only (no moving, minimizing or closing), typing and scrolling ask once through the desktop's
+Remote Desktop permission, and clicks at screen positions and teach-by-doing are unavailable. The HUD stays on top
+only when `LayerShellQt` was present at build time, otherwise the compositor may keep other windows above it.
 
 **Linux: tray icon missing** — GNOME needs an AppIndicator/StatusNotifier extension.
 

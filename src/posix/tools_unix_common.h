@@ -98,16 +98,7 @@ Argv build_clipboard_set(ClipboardBackend b);
 std::string x11_keysym_for_key(const std::string& canonical_key);
 std::string x11_modifier_keysym(const std::string& canonical_mod);
 
-// macOS System Events window list parsing ("process\ttitle" per line; defined in src/mac/tools_mac.mm).
-std::vector<WindowEntry> parse_mac_window_list(const std::string& out);
-
-// Linux window-manager / desktop text parsing.
-std::vector<WindowEntry> parse_wmctrl_lp(const std::string& out);
-std::map<int, std::string> parse_ps_comm(const std::string& out);
-Argv build_ps_comm(const std::vector<int>& pids);
-std::string parse_xprop_active_window(const std::string& out);
-bool parse_net_workarea(const std::string& out, int* x, int* y, int* w, int* h);
-bool parse_display_geometry(const std::string& out, int* w, int* h);
+// Linux desktop-entry parsing.
 std::vector<std::string> split_desktop_exec(const std::string& exec_line);
 std::string desktop_file_for(const std::string& query, const std::vector<std::string>& desktop_files);
 
@@ -116,8 +107,6 @@ bool is_readonly_shell(const std::string& cmd);
 
 // Tool registration.
 void register_unix_common_tools(Registry& r);
-void register_unix_app_tools(Registry& r);
 void register_unix_system_tools(Registry& r);
-void register_unix_input_tools(Registry& r);
 
 }  // namespace vc::tools::uniximpl

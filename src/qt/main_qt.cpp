@@ -29,11 +29,13 @@
 #include "app/config.h"
 #include "core/assistant.h"
 #include "core/services.h"
+#include "posix/teach_unix.h"
 #include "hw/backend_select.h"
 #include "qt/confirm_dialog.h"
 #include "qt/hud_overlay.h"
 #include "qt/qt_frontend.h"
 #include "qt/settings_window.h"
+#include "qt/teach_window.h"
 #include "qt/theme.h"
 #include "speech/speech_engine.h"
 #include "util.h"
@@ -209,6 +211,7 @@ int main(int argc, char** argv) {
     (void)relaunch;
 #endif
 
+    vc::qt::install_teach_ui();
     frontend.install_services(post_update);
     vc::core::Assistant assistant(frontend, cfg);
     frontend.attach_assistant(&assistant);
@@ -226,6 +229,7 @@ int main(int argc, char** argv) {
     }
 
     QObject::connect(&app, &QCoreApplication::aboutToQuit, [&] {
+        vc::teach::unix_rec::shutdown();  // discards a recording in progress
         frontend.shutdown();
         assistant.shutdown();
     });

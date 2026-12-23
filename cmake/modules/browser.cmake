@@ -1,5 +1,5 @@
 # Browser tools for macOS/Linux (A12 browser-unix): the six browser_* tools via macOS Accessibility (AXUIElement) and
-# Linux AT-SPI2 (GDBus/GLib), with XTest/xdotool input fallbacks. Shared pure logic is in src/posix/browser_common.cpp.
+# Linux AT-SPI2 (GDBus/GLib), with input through src/linux/desktop_linux.cpp / CGEvent. Shared pure logic is in src/posix/browser_common.cpp.
 
 list(APPEND VC_UNIX_SOURCES src/posix/browser_common.cpp)
 
@@ -37,8 +37,6 @@ elseif(UNIX)
     if(NOT VC_BROWSER_GIO_FOUND)
         message(STATUS "GLib/GIO (glib-2.0, gio-2.0) not found: Linux browser tools build without AT-SPI2 support")
     endif()
-    # VC_HAVE_X11 / VC_HAVE_XTEST are defined by cmake/modules/tools.cmake; browser_linux.cpp reuses them for clicks
-    # and typing fallbacks (and xdotool when XTest is not available).
 endif()
 
 # Headless tests for the shared browser logic (cache/resolution, role tables, URL validation, window guard,

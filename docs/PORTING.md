@@ -91,22 +91,21 @@ ctest --test-dir build --output-on-failure
 ## Linux notes (X11 and Wayland)
 
 * **X11:** the hotkey listener uses XInput2 raw events for detection and `XGrabKey`/`XGrabButton` for suppression;
-  `VC_HOTKEY_BACKEND=x11` forces it. Input tools use XTest when available, otherwise `xdotool`.
+  `VC_HOTKEY_BACKEND=x11` forces it. Input tools use XTest.
 * **Wayland:** global hooks do not exist by design; the listener falls back to reading `/dev/input/event*` via evdev
   (`VC_HOTKEY_BACKEND=evdev`). This needs either the `input` group (`sudo usermod -aG input $USER`, then re-login) or the
   shipped udev rule `packaging/linux/99-voicecontroller.rules` (`TAG+="uaccess"` on `/dev/input/event*`). Key
   suppression is unavailable on evdev unless `VC_EVDEV_SUPPRESS=1` (creates a uinput passthrough device; opt-in).
-  Capture/replay of synthetic keys on Wayland needs `wtype`/`ydotool` (and `ydotoold`).
+  Typing, shortcuts and scrolling on Wayland go through the RemoteDesktop portal.
 * **HUD:** `LayerShellQt` is used when found at configure time (`VC_HAVE_LAYER_SHELL`); otherwise the HUD is a normal Qt
   always-on-top tool window, which some compositors restrict on Wayland.
 * **Tool helper binaries** (the tool always registers; missing helpers produce an actionable error):
-  `xdotool`, `wmctrl`, `xprop` (X11 windows/input/scroll), `kdotool` (KDE Wayland window actions), `wtype`/`ydotool`
-  (Wayland typing/hotkeys/scroll), `wpctl` or `pactl` or `amixer` (volume), `playerctl` (media), `wl-paste`/`wl-copy`
+  `wpctl` or `pactl` or `amixer` (volume), `playerctl` (media), `wl-paste`/`wl-copy`
   or `xclip`/`xsel` (clipboard), `loginctl`/`xdg-screensaver` (lock), `gtk-launch`/`xdg-open` (apps), `tar` (pack
   extraction; bz2 for Linux packs).
-* **Wayland limitations:** `list_windows`/`focus_window`/`window_action` need XWayland or `kdotool`; maximize and
-  snap-window are not supported on Wayland; coordinate-based browser clicks are unavailable (AT-SPI read/actions still
-  work when accessibility is enabled); scrolling needs `ydotool` or xdotool under XWayland.
+* **Wayland limitations:** native windows are visible through accessibility only (listed and focused, never moved,
+  minimized or closed; XWayland windows work fully), no clicks at screen positions in native windows, and no
+  teach-by-doing.
 * **Browser tools:** the Linux implementation compiles the AT-SPI2 path only when GLib/GIO dev packages
   (`libglib2.0-dev`, `pkg-config`) are present at configure time; otherwise it builds stubs that report accessibility
   unavailable (X11 input fallbacks still compile). `portable.yml` installs GLib dev; `unix-app.yml` and the packaged

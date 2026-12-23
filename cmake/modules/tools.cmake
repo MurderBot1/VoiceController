@@ -16,7 +16,7 @@ if(APPLE)
     list(APPEND VC_UNIX_LIBS "-framework ApplicationServices")
 elseif(UNIX)
     list(APPEND VC_UNIX_SOURCES src/linux/tools_linux.cpp)
-    # Native X11 input (XTest) is optional: without the X11 dev packages the tools fall back to xdotool/wtype/ydotool.
+    # X11 (windows, XTest input) is optional: without the dev packages only the accessibility parts work.
     find_package(X11 QUIET)
     if(X11_FOUND)
         list(APPEND VC_UNIX_DEFS VC_HAVE_X11)

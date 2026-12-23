@@ -30,11 +30,11 @@ tray menu (M8), confirm dialog (M9), Settings pages (M10), all built-in tools (M
 Safari/Chrome/Firefox (M12), live provider (M13), single instance (M14), autostart (M15), N→N+1 update (M16),
 signing/notarization/Gatekeeper (M17), `--say` (M18).
 
-Linux X11: same list as LX1–LX17 (X11 hotkey backend, tools via xdotool/wmctrl/wpctl/playerctl/xclip, browser AT-SPI).
+Linux X11: same list as LX1–LX17 (X11 hotkey backend, tools via X11/AT-SPI and wpctl/playerctl/xclip, browser AT-SPI).
 
 Linux Wayland: LW1–LW16, plus known limitations to confirm/communicate: evdev permission (input group/udev rule),
-key suppression unavailable unless `VC_EVDEV_SUPPRESS=1`, window list/actions need XWayland or `kdotool`, typing/
-hotkeys/scroll need `wtype`/`ydotool`, HUD always-on-top limited unless `LayerShellQt` was present at build time.
+key suppression unavailable unless `VC_EVDEV_SUPPRESS=1`, native windows cannot be moved,
+minimized or closed, typing asks through the Remote Desktop portal, no teach-by-doing, HUD always-on-top limited unless `LayerShellQt` was present at build time.
 
 Windows: new A02/A03 rebinding hook + Settings capture UI (WN1) — headless tests pass, real end-to-end check pending.
 

@@ -30,11 +30,9 @@ namespace fs = std::filesystem;
 #ifdef __APPLE__
 namespace vc::tools::uniximpl {
 std::string mac_app_alias(const std::string&);
-Argv build_mac_open_app_argv(const std::string&);
 Argv build_mac_set_volume_argv(int);
 Argv build_mac_set_mute_argv(bool);
 Argv build_mac_lock_argv();
-std::vector<WindowEntry> parse_mac_window_list(const std::string&);
 int mac_keycode_for(const std::string&, uint32_t*);
 int mac_media_key_for(const std::string&);
 void mac_scroll_values(const ScrollSpec&, int32_t*, int32_t*);
@@ -355,39 +353,6 @@ TEST(unix_x11_key_names) {
     CHECK(x11_modifier_keysym("hyper").empty());
 }
 
-TEST(unix_parse_wmctrl_and_ps) {
-    std::string out =
-        "0x04600007  0  12345  hostname Mozilla Firefox\n"
-        "0x04a00008 -1  23456  hostname  Terminal - bash \n"
-        "0x05000001  0     1  hostname \n"
-        "garbage line\n";
-    auto ws = parse_wmctrl_lp(out);
-    CHECK(ws.size() == 2);
-    CHECK(ws[0].id == "0x04600007" && ws[0].pid == 12345 && ws[0].title == "Mozilla Firefox");
-    CHECK(ws[1].id == "0x04a00008" && ws[1].pid == 23456 && ws[1].title == "Terminal - bash ");
-    auto names = parse_ps_comm("12345 firefox\n  23456 gnome-terminal-\nbad\n");
-    CHECK(names.size() == 2 && names[12345] == "firefox" && names[23456] == "gnome-terminal-");
-    Argv a = build_ps_comm({12, 345});
-    CHECK(a.size() == 5 && a[0] == "ps" && a[4] == "12,345");
-    CHECK(build_ps_comm({}).empty());
-}
-
-TEST(unix_parse_xprop_and_geometry) {
-    CHECK(parse_xprop_active_window("_NET_ACTIVE_WINDOW(WINDOW): window id # 0x3E00007\n") == "0x3e00007");
-    CHECK(parse_xprop_active_window("_NET_ACTIVE_WINDOW: window id # 0x0").empty());
-    CHECK(parse_xprop_active_window("nothing").empty());
-    int x = -1, y = -1, w = -1, h = -1;
-    CHECK(parse_net_workarea("_NET_WORKAREA(CARDINAL) = 0, 24, 1920, 1056, 0, 24, 1920, 1056\n", &x, &y, &w, &h));
-    CHECK(x == 0 && y == 24 && w == 1920 && h == 1056);
-    CHECK(!parse_net_workarea("_NET_WORKAREA = 0, 0", &x, &y, &w, &h));
-    CHECK(!parse_net_workarea("no equals", &x, &y, &w, &h));
-    CHECK(!parse_net_workarea("_NET_WORKAREA = 0, 0, 0, 100", &x, &y, &w, &h));
-    int gw = 0, gh = 0;
-    CHECK(parse_display_geometry("2560 1440\n", &gw, &gh) && gw == 2560 && gh == 1440);
-    CHECK(!parse_display_geometry("not a size", &gw, &gh));
-    CHECK(!parse_display_geometry("", &gw, &gh));
-}
-
 TEST(unix_desktop_entry_parsing) {
     auto tok = split_desktop_exec("firefox %u");
     CHECK(tok.size() == 1 && tok[0] == "firefox");
@@ -475,7 +440,6 @@ TEST(mac_tool_builders) {
     CHECK(mac_app_alias("  vscode ") == "Visual Studio Code");
     CHECK(mac_app_alias("chrome") == "Google Chrome");
     CHECK(mac_app_alias("no-such-app").empty());
-    CHECK(build_mac_open_app_argv("Notes") == (Argv{"open", "-a", "Notes"}));
 
     Argv a = build_mac_set_volume_argv(60);
     CHECK(a[0] == "osascript" && a[1] == "-e");
@@ -487,11 +451,6 @@ TEST(mac_tool_builders) {
     CHECK(build_mac_set_mute_argv(true) == (Argv{"osascript", "-e", "set volume output muted true"}));
     CHECK(build_mac_set_mute_argv(false) == (Argv{"osascript", "-e", "set volume output muted false"}));
     CHECK(build_mac_lock_argv() == (Argv{"pmset", "displaysleepnow"}));
-
-    auto ws = parse_mac_window_list("Safari\tApple - Start\nNotes\tShopping List\n\nBadLineNoTab\nFirefox\t\n  \tTab Only\n");
-    CHECK(ws.size() == 2);
-    CHECK(ws[0].process == "Safari" && ws[0].title == "Apple - Start");
-    CHECK(ws[1].process == "Notes" && ws[1].title == "Shopping List");
 
     uint32_t flags = 0;
     CHECK(mac_keycode_for("a", &flags) == 0 && flags == 0);

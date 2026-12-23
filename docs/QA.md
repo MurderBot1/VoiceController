@@ -282,8 +282,7 @@ Same as M9.
 Same as M10, including helper-binary or backend notes shown.
 
 **LX11 — Built-in tools on the desktop (F17)**
-Same as M11. Record which helper packages were installed and what errors appear when missing: `xdotool`, `wmctrl`,
-`xprop`, `wpctl`/`pactl`/`amixer`, `playerctl`, `xclip`/`xsel`, `loginctl`.
+Same as M11. Record which helper packages were installed and what errors appear when missing: `wpctl`/`pactl`/`amixer`, `playerctl`, `xclip`/`xsel`, `loginctl`.
 
 **LX12 — Browser tools (F18)**
 Same as M12 with Chrome and Firefox on GNOME X11; enable accessibility if the snapshot is empty
@@ -351,12 +350,10 @@ Same as M10.
 
 **LW10 — Built-in tools on Wayland (F17)**
 Expected/documented behavior to verify:
-* `list_windows`/`focus_window`/`window_action`: require XWayland (`wmctrl`/`xdotool`), or KDE `kdotool` for some
-  actions; on GNOME Wayland without XWayland expect the clear "needs an X11 session" error; maximize/snap errors on
-  Wayland are documented.
-* `type_text`/`press_hotkey`: require `wtype` (or `ydotool` + `ydotoold`) — verify the helpful error when missing and
-  working input when installed.
-* `scroll`: needs `ydotool` (or xdotool under XWayland).
+* `list_windows`/`focus_window`/`window_action`: XWayland windows work; native Wayland windows are listed and focused
+  through accessibility only, and cannot be moved, minimized or closed.
+* `type_text`/`press_hotkey`: go through the RemoteDesktop portal; verify the permission dialog and the refusal message.
+* `scroll`: through the RemoteDesktop portal.
 * clipboard: `wl-paste`/`wl-copy` (`wl-clipboard`).
 * volume: `wpctl` (PipeWire) / `pactl`; media keys via `playerctl`.
 * lock: `loginctl lock-session` / `xdg-screensaver`.
@@ -383,6 +380,20 @@ Same as LX16.
 Same as M18.
 
 ---
+
+## Manual QA — desktop control, layouts and teach by doing (macOS / Linux)
+
+Builds in CI; untested on hardware. Use scratch windows only.
+
+* macOS: grant Accessibility, then Input Monitoring (for watching). Linux: AT-SPI enabled; X11 and Wayland sessions.
+* `list_windows`, `focus_window`, `window_action` (all five), `close_app`, `open_app` by the name shown in the menu.
+* `list_monitors`, `move_window` (each position, two monitors, a panel/dock visible), `save_layout` / `apply_layout`.
+* `type_text` with accents and emoji; with a password field focused it must refuse (app and browser).
+* `app_snapshot` / `app_click` / `app_type` / `app_get_text` in a text editor and a settings dialog; a Delete button asks first.
+* "watch what I do": the indicator never takes focus; the review window shows the steps; a typed password never appears;
+  Save, then run the routine. Not available on Wayland.
+* Wayland: the first typing request shows the desktop's Remote Desktop permission dialog and asks you to repeat; native
+  windows can be listed (through accessibility) but not moved, minimized or closed.
 
 ## Manual QA script — Windows (new work since the cross-platform project started)
 

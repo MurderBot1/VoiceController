@@ -1,12 +1,9 @@
-// macOS/Linux Typist: types through the platform's type_text tool. Password detection exists on macOS only.
+// macOS/Linux Typist: types through the platform's type_text tool; passwords are detected through accessibility.
 #include <nlohmann/json.hpp>
 
 #include "dictation/dictation.h"
+#include "posix/desktop.h"
 #include "tools/registry.h"
-
-#ifdef __APPLE__
-#include "mac/typist_mac.h"
-#endif
 
 namespace vc::dictation {
 namespace {
@@ -14,14 +11,14 @@ namespace {
 class UnixTypist : public Typist {
 public:
     explicit UnixTypist(tools::Registry& r) : registry_(r) {}
-    std::uint64_t focus_id() override { return 0; }  // no portable way to ask
+    std::uint64_t focus_id() override {
+        desk::Window w;
+        return desk::desktop().front(&w) ? w.id : 0;
+    }
 
     bool focus_is_password() override {
-#ifdef __APPLE__
-        return mac_focus_is_password();
-#else
-        return false;
-#endif
+        desk::Element e;
+        return desk::desktop().focused(&e) && e.password;
     }
 
     bool type(const std::string& utf8, std::string* error) override {

@@ -13,6 +13,7 @@
 
 #include "mac/permissions_mac.h"
 #include "posix/browser_common.h"
+#include "posix/desktop.h"
 #include "tools/builtin.h"
 #include "util.h"
 
@@ -334,11 +335,12 @@ bool rect_inside_window(const Collector& col, int x, int y, int w, int h) {
 
 std::string mac_element_name(AXUIElementRef el, const std::string& role) {
     std::string name;
+    const bool secure = ax_string_attr(el, kAXSubroleAttribute) == "AXSecureTextField";
     if (role == "textbox") {
         name = ax_string_attr(el, kAXDescriptionAttribute);
         if (name.empty()) name = ax_string_attr(el, kAXTitleAttribute);
         if (name.empty()) name = ax_string_attr(el, CFSTR("AXPlaceholderValue"));
-        if (name.empty()) name = ax_string_attr(el, kAXValueAttribute);
+        if (name.empty() && !secure) name = ax_string_attr(el, kAXValueAttribute);
     } else {
         name = ax_string_attr(el, kAXTitleAttribute);
         if (name.empty()) name = ax_string_attr(el, kAXDescriptionAttribute);
@@ -368,7 +370,8 @@ void collect_mac(Collector& col, AXUIElementRef el, int depth) {
         if (has_ext && !rect_inside_window(col, x, y, w, h)) return;
         ElementInfo info;
         std::string name = mac_element_name(el, mapped);
-        if (accept_element(col.seen, mapped, name, x, y, w, h, has_ext, false, &info)) {
+        const bool secure = ax_string_attr(el, kAXSubroleAttribute) == "AXSecureTextField";
+        if (accept_element(col.seen, mapped, name, x, y, w, h, has_ext, secure, &info)) {
             col.refs.emplace_back(el, true);
             col.info.push_back(info);
             if (col.info.size() >= col.max) return;
@@ -706,6 +709,9 @@ std::string browser_type_impl(const json& a) {
         focus_field_mac(el, pid, x, y, w, h, has_ext);
         usleep(120 * 1000);
     }
+    // Whatever has the focus receives the keys, with or without a named target.
+    desk::Element focused;
+    if (desk::desktop().focused(&focused) && focused.password) return "Error: " + std::string(kErrPassword);
     if (t.clear) {
         press_key_action(KeyAction::SelectAll);
         usleep(40 * 1000);

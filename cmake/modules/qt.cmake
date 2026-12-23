@@ -55,6 +55,7 @@ set(_vc_qt_sources
     src/qt/confirm_dialog.cpp src/qt/confirm_dialog.h
     src/qt/setup_dialog.cpp src/qt/setup_dialog.h
     src/qt/theme.cpp src/qt/theme.h
+    src/qt/teach_window.cpp src/qt/teach_window.h
     ${_vc_qt_settings_sources})
 
 set(_vc_qt_extra_libs "")

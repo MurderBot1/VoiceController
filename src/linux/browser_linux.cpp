@@ -1,5 +1,5 @@
 // Linux browser tools (A12 browser-unix): AT-SPI2 over the accessibility D-Bus (GDBus/GLib) against the user's real
-// Chrome / Chromium / Firefox / Edge / Brave window, with click and keyboard injection via XTest (or xdotool) on X11.
+// Chrome / Chromium / Firefox / Edge / Brave window, with clicks and keys sent through the desktop layer (desktop_linux.cpp).
 // Wayland: AT-SPI still works for reading and accessibility actions; coordinate clicks and key injection are not
 // available (the errors say so). Without GLib/GIO the tools compile as stubs reporting accessibility unavailable.
 #include <unistd.h>
@@ -13,16 +13,8 @@
 #ifdef VC_HAVE_GIO
 #include <gio/gio.h>
 #endif
-#ifdef VC_HAVE_X11
-#include <X11/XKBlib.h>
-#include <X11/Xlib.h>
-#include <X11/keysym.h>
-#ifdef VC_HAVE_XTEST
-#include <X11/extensions/XTest.h>
-#endif
-#endif
-
 #include "posix/browser_common.h"
+#include "posix/desktop.h"
 #include "posix/tools_unix_common.h"
 #include "tools/builtin.h"
 #include "util.h"
@@ -47,7 +39,6 @@ constexpr guint32 kRoleDocFrame = 82;
 constexpr guint32 kRoleDocWeb = 95;
 constexpr guint32 kRolePageTab = 37;
 constexpr guint32 kRoleEntry = 79;
-constexpr guint32 kRolePassText = 40;
 constexpr guint32 kRoleCombo = 11;
 constexpr guint32 kRoleStatic = 116;
 constexpr guint32 kRoleHeading = 83;
@@ -372,199 +363,41 @@ std::string front_browser_token(GDBusConnection* c) {
     return {};
 }
 
-// ---- coordinate input fallbacks (X11 XTest, then xdotool) ---------------------------------------------------------
-#if defined(VC_HAVE_X11) && defined(VC_HAVE_XTEST)
-bool xtest_click(int cx, int cy) {
-    Display* dpy = XOpenDisplay(nullptr);
-    if (!dpy) return false;
-    XTestFakeMotionEvent(dpy, -1, cx, cy, 0);
-    XFlush(dpy);
-    usleep(40 * 1000);
-    XTestFakeButtonEvent(dpy, 1, True, 0);
-    XTestFakeButtonEvent(dpy, 1, False, 0);
-    XFlush(dpy);
-    XCloseDisplay(dpy);
-    return true;
-}
-#else
-bool xtest_click(int, int) { return false; }
-#endif
-
-bool xdotool_click(int cx, int cy) {
-    if (!command_on_path("xdotool")) return false;
-    auto r = run({"xdotool", "mousemove", "--sync", std::to_string(cx), std::to_string(cy), "click", "1"});
-    return r.ok();
-}
-
+// ---- input through the desktop layer (XTest, or the RemoteDesktop portal on Wayland) --------------------------------
 void bring_frame_to_front(GDBusConnection* c, const AtspiRef& frame) {
-    if (frame.path.empty()) return;
-    std::vector<uint32_t> st = at_states(c, frame);
-    if (has_state(st, kStateActive)) return;
+    const std::string title = at_name(c, frame);
+    std::string err;
+    for (auto& w : desk::desktop().windows(&err))
+        if (!title.empty() && w.title == title) {
+            desk::desktop().activate(w, &err);
+            return;
+        }
     at_grab_focus(c, frame);
-    if (current_session() == Session::WaylandDesktop) return;  // wmctrl / xdotool only drive X11 / XWayland windows
-    std::string title = at_name(c, frame);
-    if (title.empty()) return;
-    if (command_on_path("wmctrl")) {
-        auto r = run({"wmctrl", "-lp"});
-        if (r.ok()) {
-            for (auto& e : parse_wmctrl_lp(r.output)) {
-                if (e.title == title && !e.id.empty()) {
-                    run({"wmctrl", "-i", "-a", e.id});
-                    usleep(250 * 1000);
-                    return;
-                }
-            }
-        }
-    }
-    if (command_on_path("xdotool")) {
-        run({"xdotool", "search", "--onlyvisible", "--name", title, "windowactivate", "--sync"});
-        usleep(250 * 1000);
-    }
 }
 
-// ---- keyboard injection --------------------------------------------------------------------------------------------
-class InputInjector {
-public:
-    InputInjector() = default;
-    ~InputInjector() { close(); }
-    InputInjector(const InputInjector&) = delete;
-    InputInjector& operator=(const InputInjector&) = delete;
+bool focus_is_password() {
+    desk::Element e;
+    return desk::desktop().focused(&e) && e.password;
+}
 
-    bool open() {
-        bool wayland = current_session() == Session::WaylandDesktop;
-        have_xdotool_ = command_on_path("xdotool");
-#if defined(VC_HAVE_X11) && defined(VC_HAVE_XTEST)
-        if (!wayland) {
-            dpy_ = XOpenDisplay(nullptr);
-            have_xtest_ = dpy_ != nullptr;
-        }
-#else
-        (void)wayland;
-#endif
-        ready_ = have_xtest_ || have_xdotool_;
-        return ready_;
-    }
-    void close() {
-#if defined(VC_HAVE_X11) && defined(VC_HAVE_XTEST)
-        if (dpy_) {
-            XCloseDisplay(dpy_);
-            dpy_ = nullptr;
-        }
-#endif
-        have_xtest_ = false;
-    }
-    bool ready() const { return ready_; }
-    bool key_action(KeyAction a);
-    bool type_text(const std::string& text);
+struct InputInjector {
+    std::string error;  // why the last call failed
 
-private:
-#if defined(VC_HAVE_X11) && defined(VC_HAVE_XTEST)
-    bool xtest_key_action(KeyAction a);
-    bool xtest_type_text(const std::string& text);
-    Display* dpy_ = nullptr;
-#endif
-    bool have_xtest_ = false;
-    bool have_xdotool_ = false;
-    bool ready_ = false;
+    bool key_action(KeyAction a) {
+        Hotkey h;
+        h.key = "enter";
+        if (a != KeyAction::Enter) {
+            h.mods = {"ctrl"};
+            h.key = a == KeyAction::SelectAll ? "a" : a == KeyAction::AddressBar ? "l" : a == KeyAction::NewTab ? "t" : "w";
+        }
+        error = desk::desktop().key(h);
+        return error.empty();
+    }
+    bool type_text(const std::string& text) {
+        error = desk::desktop().type(text, [] { return !focus_is_password(); });
+        return error.empty();
+    }
 };
-
-bool InputInjector::key_action(KeyAction a) {
-    const char* spec = "Return";
-    switch (a) {
-        case KeyAction::SelectAll: spec = "ctrl+a"; break;
-        case KeyAction::AddressBar: spec = "ctrl+l"; break;
-        case KeyAction::NewTab: spec = "ctrl+t"; break;
-        case KeyAction::CloseTab: spec = "ctrl+w"; break;
-        case KeyAction::Enter: spec = "Return"; break;
-    }
-#if defined(VC_HAVE_X11) && defined(VC_HAVE_XTEST)
-    if (have_xtest_ && dpy_ && xtest_key_action(a)) return true;
-#endif
-    if (have_xdotool_) {
-        auto r = run({"xdotool", "key", "--clearmodifiers", spec});
-        if (r.ok()) return true;
-    }
-    return false;
-}
-
-#if defined(VC_HAVE_X11) && defined(VC_HAVE_XTEST)
-bool InputInjector::xtest_key_action(KeyAction a) {
-    if (a == KeyAction::Enter) {
-        KeyCode kc = XKeysymToKeycode(dpy_, XK_Return);
-        if (!kc) return false;
-        XTestFakeKeyEvent(dpy_, kc, True, 0);
-        XTestFakeKeyEvent(dpy_, kc, False, 0);
-        XFlush(dpy_);
-        return true;
-    }
-    KeySym letter = 0;
-    switch (a) {
-        case KeyAction::SelectAll: letter = XK_a; break;
-        case KeyAction::AddressBar: letter = XK_l; break;
-        case KeyAction::NewTab: letter = XK_t; break;
-        case KeyAction::CloseTab: letter = XK_w; break;
-        default: return false;
-    }
-    KeyCode ctrl = XKeysymToKeycode(dpy_, XK_Control_L);
-    KeyCode kc = XKeysymToKeycode(dpy_, letter);
-    if (!ctrl || !kc) return false;
-    XTestFakeKeyEvent(dpy_, ctrl, True, 0);
-    XTestFakeKeyEvent(dpy_, kc, True, 0);
-    XTestFakeKeyEvent(dpy_, kc, False, 0);
-    XTestFakeKeyEvent(dpy_, ctrl, False, 0);
-    XFlush(dpy_);
-    return true;
-}
-
-bool InputInjector::xtest_type_text(const std::string& text) {
-    for (unsigned char ch : text) {
-        if (ch == '\r') continue;
-        if (ch == '\n' || ch == '\t') {
-            KeySym ks = ch == '\n' ? XK_Return : XK_Tab;
-            KeyCode kc = XKeysymToKeycode(dpy_, ks);
-            if (!kc) return false;
-            XTestFakeKeyEvent(dpy_, kc, True, 0);
-            XTestFakeKeyEvent(dpy_, kc, False, 0);
-            XFlush(dpy_);
-            usleep(10 * 1000);
-            continue;
-        }
-        if (ch < 0x20 || ch > 0x7E) return false;  // non-ASCII goes through xdotool
-        KeySym ks = (KeySym)ch;  // ASCII keysyms equal their code point
-        KeyCode kc = XKeysymToKeycode(dpy_, ks);
-        if (!kc) return false;
-        KeySym lo = XkbKeycodeToKeysym(dpy_, kc, 0, 0);
-        KeySym hi = XkbKeycodeToKeysym(dpy_, kc, 0, 1);
-        KeyCode shift = (hi == ks && lo != ks) ? XKeysymToKeycode(dpy_, XK_Shift_L) : 0;
-        if (shift) XTestFakeKeyEvent(dpy_, shift, True, 0);
-        XTestFakeKeyEvent(dpy_, kc, True, 0);
-        XTestFakeKeyEvent(dpy_, kc, False, 0);
-        if (shift) XTestFakeKeyEvent(dpy_, shift, False, 0);
-        XFlush(dpy_);
-        usleep(8 * 1000);
-    }
-    return true;
-}
-#endif
-
-bool InputInjector::type_text(const std::string& text) {
-    bool ascii = true;
-    for (unsigned char ch : text)
-        if (ch >= 0x80) {
-            ascii = false;
-            break;
-        }
-#if defined(VC_HAVE_X11) && defined(VC_HAVE_XTEST)
-    if (ascii && have_xtest_ && dpy_ && xtest_type_text(text)) return true;
-#else
-    (void)ascii;
-#endif
-    if (have_xdotool_) {
-        auto r = run({"xdotool", "type", "--clearmodifiers", "--delay", "8", "--", text}, {}, 30000);
-        if (r.ok()) return true;
-    }
-    return false;
-}
 
 // ---- element traversal -------------------------------------------------------------------------------------------
 struct LinuxCollector {
@@ -628,7 +461,7 @@ std::string find_address_url(GDBusConnection* c, const AtspiRef& el, int depth, 
     ++*visited;
     guint32 role = at_role(c, el);
     if (role == kRoleSentinel) return {};
-    if (role == kRoleEntry || role == kRolePassText || role == kRoleCombo) {
+    if (role == kRoleEntry || role == kRoleCombo) {
         ++*checked;
         std::string names = at_name(c, el) + " " + at_description(c, el);
         if (is_address_field_name(names)) {
@@ -701,8 +534,8 @@ enum class ActivateOutcome { Ok, Failed, WaylandNoCoords };
 bool coordinate_click(int x, int y, int w, int h) {
     if (w < 2 || h < 2) return false;
     int cx = x + w / 2, cy = y + h / 2;
-    if (xtest_click(cx, cy)) return true;
-    return xdotool_click(cx, cy);
+    std::string err;
+    return desk::desktop().click(cx, cy, desk::MouseButton::Left, 1, &err);
 }
 
 ActivateOutcome activate_linux(GDBusConnection* c, const AtspiRef& ref, const std::string& token, int x, int y,
@@ -856,9 +689,13 @@ std::string browser_type_impl(const json& a) {
         usleep(120 * 1000);
     }
 
+    // Whatever has the focus receives the keys, with or without a named target.
+    if (focus_is_password()) return "Error: " + std::string(kErrPassword);
     InputInjector inj;
     bool typed = false;
-    if (inj.open()) {
+    // On Wayland a named text box can be filled through accessibility without asking for keyboard control.
+    const bool through_accessibility = has_target && !t.submit && current_session() == Session::WaylandDesktop;
+    if (!through_accessibility) {
         if (t.clear) {
             inj.key_action(KeyAction::SelectAll);
             usleep(40 * 1000);
@@ -875,8 +712,7 @@ std::string browser_type_impl(const json& a) {
                 typed = at_editable_insert(bus.a11y, target, existing, t.text);
             }
         }
-        if (!typed)
-            return "Error: cannot type: keyboard input is not available (Wayland session or no X11/XTest/xdotool).";
+        if (!typed) return "Error: cannot type: " + (inj.error.empty() ? std::string("keyboard input is not available.") : inj.error);
         if (t.submit)
             return "Error: typed " + std::to_string(t.text.size()) + " characters into " + what +
                    " but could not press Enter (keyboard input is not available on Wayland).";
@@ -903,10 +739,7 @@ std::string browser_navigate_impl(const json& a) {
     bring_frame_to_front(bus.a11y, win.frame);
     usleep(150 * 1000);
     InputInjector inj;
-    if (!inj.open())
-        return "Error: cannot navigate: keyboard input is not available (Wayland session or no X11/XTest/xdotool).";
-    if (!inj.key_action(KeyAction::AddressBar))
-        return "Error: cannot navigate: keyboard input is not available.";
+    if (!inj.key_action(KeyAction::AddressBar)) return "Error: cannot navigate: " + inj.error;
     usleep(150 * 1000);
     if (!inj.key_action(KeyAction::SelectAll))
         return "Error: cannot navigate: keyboard input is not available.";
@@ -951,10 +784,10 @@ std::string browser_tabs_impl(const json& a) {
         bring_frame_to_front(bus.a11y, win.frame);
         usleep(40 * 1000);
         InputInjector inj;
-        bool ok = inj.open() && inj.key_action(action == "new" ? KeyAction::NewTab : KeyAction::CloseTab);
+        bool ok = inj.key_action(action == "new" ? KeyAction::NewTab : KeyAction::CloseTab);
         if (!ok)
             return std::string("Error: cannot ") + (action == "new" ? "open a new tab" : "close the tab") +
-                   ": keyboard input is not available (Wayland session or no X11/XTest/xdotool).";
+                   ": " + inj.error;
         usleep((action == "new" ? 400 : 300) * 1000);
         return action == "new" ? "Opened a new tab." : "Closed the current tab.";
     }

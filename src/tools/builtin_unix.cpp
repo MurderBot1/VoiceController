@@ -6,6 +6,7 @@
 // The Windows build globs src/*.cpp recursively, so this file compiles (empty) there; the guard keeps it out of the
 // Windows link. (Requested: exclude src/tools/builtin_unix.cpp from VC_SOURCES in CMakeLists.txt.)
 #ifndef _WIN32
+#include "posix/desktop.h"
 #include "posix/tools_unix_common.h"
 #include "tools/builtin.h"
 #include "tools/portable_tools.h"
@@ -14,9 +15,12 @@ namespace vc::tools {
 namespace {
 void register_full_unix_tools(Registry& r) {
     uniximpl::register_unix_common_tools(r);
-    uniximpl::register_unix_app_tools(r);
+    register_desktop_app_tools(r);
     uniximpl::register_unix_system_tools(r);
-    uniximpl::register_unix_input_tools(r);
+    register_desktop_input_tools(r);
+    register_desktop_layout_tools(r);
+    register_desktop_control_tools(r);
+    register_desktop_teach_tools(r);
     register_browser_tools_unix(r);
 }
 }  // namespace
