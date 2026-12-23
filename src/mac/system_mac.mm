@@ -249,7 +249,7 @@ std::string power_now(const std::string& action) {
     AppleEvent event = {typeNull, nullptr}, reply = {typeNull, nullptr};
     OSStatus err = AECreateDesc(typeProcessSerialNumber, &system, sizeof(system), &target);
     if (err == noErr)
-        err = AECreateAppleEvent(kCoreEventClass, action == "restart" ? kAERestart : kAEShutDown, &target,
+        err = AECreateAppleEvent(kCoreEventClass, action == "restart" ? AEEventID(kAERestart) : AEEventID(kAEShutDown), &target,
                                  kAutoGenerateReturnID, kAnyTransactionID, &event);
     if (err == noErr) err = AESendMessage(&event, &reply, kAENoReply, kAEDefaultTimeout);
     AEDisposeDesc(&event);
