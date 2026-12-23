@@ -36,6 +36,8 @@
 	<string>VoiceController records audio while you hold the push-to-talk button so it can transcribe your speech locally.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>VoiceController uses Apple Events to control apps, media playback and system settings when you ask it to.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>VoiceController uses Bluetooth access to report and switch Bluetooth when you ask it to.</string>
 	<key>NSAccessibilityUsageDescription</key>
 	<string>VoiceController uses Accessibility access to listen for your global push-to-talk button and to type text or control windows on your behalf.</string>
 </dict>

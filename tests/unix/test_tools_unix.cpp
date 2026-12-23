@@ -30,20 +30,11 @@ namespace fs = std::filesystem;
 #ifdef __APPLE__
 namespace vc::tools::uniximpl {
 std::string mac_app_alias(const std::string&);
-Argv build_mac_set_volume_argv(int);
-Argv build_mac_set_mute_argv(bool);
-Argv build_mac_lock_argv();
 int mac_keycode_for(const std::string&, uint32_t*);
 int mac_media_key_for(const std::string&);
 void mac_scroll_values(const ScrollSpec&, int32_t*, int32_t*);
 }  // namespace vc::tools::uniximpl
 #endif
-#ifdef __linux__
-namespace vc::tools::uniximpl {
-Argv build_linux_lock_argv(bool, bool);
-}
-#endif
-
 namespace {
 bool has(const Argv& a, const std::string& s) { return std::find(a.begin(), a.end(), s) != a.end(); }
 std::string jdump(const json& j) { return j.dump(); }
@@ -231,82 +222,12 @@ TEST(unix_parse_scroll) {
     CHECK(s.direction == "down" && s.amount == 4);
 }
 
-TEST(unix_volume_backend_and_parsers) {
-    CHECK(choose_volume_backend(true, true, true) == VolumeBackend::Wpctl);
-    CHECK(choose_volume_backend(false, true, true) == VolumeBackend::Pactl);
-    CHECK(choose_volume_backend(false, false, true) == VolumeBackend::Amixer);
-    CHECK(choose_volume_backend(false, false, false) == VolumeBackend::Unknown);
-
-    VolumeState st = parse_wpctl_volume("Volume: 0.42\n");
-    CHECK(st.ok && st.percent == 42 && !st.muted);
-    st = parse_wpctl_volume("Volume: 0.70 [MUTED]");
-    CHECK(st.ok && st.percent == 70 && st.muted);
-    CHECK(!parse_wpctl_volume("garbage").ok);
-
-    st = parse_pactl_volume(
-        "Volume: front-left: 65536 / 100% / 0.00 dB,   front-right: 32768 /  50% / -18.06 dB\n        balance 0.00\n",
-        "Mute: no\n");
-    CHECK(st.ok && st.percent == 100 && !st.muted);
-    st = parse_pactl_volume("Volume: mono: 19661 /  30% / -31.37 dB\n", "Mute: yes\n");
-    CHECK(st.ok && st.percent == 30 && st.muted);
-    CHECK(!parse_pactl_volume("no volume here", "Mute: no").ok);
-    CHECK(!parse_pactl_volume("Volume: front-left: no percent", "Mute: no").ok);
-    CHECK(parse_pactl_volume("Volume: mono: 100% / 0 dB", "").ok);
-
-    st = parse_amixer_volume(
-        "Simple mixer control 'Master',0\n  Limits: Playback 0 - 65536\n  Front Left: Playback 32768 [75%] [on]\n  Front Right: Playback 32768 [75%] [off]\n");
-    CHECK(st.ok && st.percent == 75 && st.muted);
-    st = parse_amixer_volume("  Mono: Playback 13107 [20%] [-30.00dB] [on]\n");
-    CHECK(st.ok && st.percent == 20 && !st.muted);
-    CHECK(!parse_amixer_volume("no percent sign").ok);
-
-    st = parse_mac_volume("55\n", "false\n");
-    CHECK(st.ok && st.percent == 55 && !st.muted);
-    st = parse_mac_volume(" 0 ", "true\n");
-    CHECK(st.ok && st.percent == 0 && st.muted);
-    CHECK(!parse_mac_volume("", "false").ok);
-    CHECK(!parse_mac_volume("loud", "false").ok);
-}
-
-TEST(unix_volume_argv_builders) {
-    Argv a = build_volume_get(VolumeBackend::Wpctl);
-    CHECK(a.size() == 3 && a[0] == "wpctl" && a[1] == "get-volume" && a[2] == "@DEFAULT_AUDIO_SINK@");
-    a = build_volume_get(VolumeBackend::Pactl);
-    CHECK(has(a, "get-sink-volume") && has(a, "@DEFAULT_SINK@"));
-    a = build_volume_get(VolumeBackend::Amixer);
-    CHECK(a == (Argv{"amixer", "get", "Master"}));
-    CHECK(build_volume_get(VolumeBackend::Unknown).empty());
-
-    a = build_volume_get_mute(VolumeBackend::Pactl);
-    CHECK(a == (Argv{"pactl", "get-sink-mute", "@DEFAULT_SINK@"}));
-    CHECK(build_volume_get_mute(VolumeBackend::Wpctl).empty());
-    CHECK(build_volume_get_mute(VolumeBackend::Amixer).empty());
-
-    a = build_volume_set(VolumeBackend::Wpctl, 150);
-    CHECK(a == (Argv{"wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "100%"}));
-    a = build_volume_set(VolumeBackend::Pactl, 30);
-    CHECK(a == (Argv{"pactl", "set-sink-volume", "@DEFAULT_SINK@", "30%"}));
-    a = build_volume_set(VolumeBackend::Amixer, -5);
-    CHECK(a == (Argv{"amixer", "-q", "set", "Master", "0%"}));
-    CHECK(build_volume_set(VolumeBackend::Unknown, 50).empty());
-
-    CHECK(build_volume_mute(VolumeBackend::Wpctl, true) == (Argv{"wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1"}));
-    CHECK(build_volume_mute(VolumeBackend::Wpctl, false) == (Argv{"wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"}));
-    CHECK(build_volume_mute(VolumeBackend::Pactl, true) == (Argv{"pactl", "set-sink-mute", "@DEFAULT_SINK@", "1"}));
-    CHECK(build_volume_mute(VolumeBackend::Amixer, true) == (Argv{"amixer", "-q", "set", "Master", "mute"}));
-    CHECK(build_volume_mute(VolumeBackend::Amixer, false) == (Argv{"amixer", "-q", "set", "Master", "unmute"}));
-    CHECK(build_volume_mute(VolumeBackend::Unknown, true).empty());
-
+TEST(unix_volume_status_text) {
     CHECK(volume_status_text({40, false, true}) == "Volume is 40%");
     CHECK(volume_status_text({0, true, true}) == "Volume is 0% (muted)");
 }
 
 TEST(unix_media_helpers) {
-    CHECK(playerctl_verb("play_pause") == "play-pause");
-    CHECK(playerctl_verb("next") == "next");
-    CHECK(playerctl_verb("previous") == "previous");
-    CHECK(playerctl_verb("stop") == "stop");
-    CHECK(playerctl_verb("bogus").empty());
     CHECK(x11_media_keysym("play_pause") == "XF86AudioPlay");
     CHECK(x11_media_keysym("next") == "XF86AudioNext");
     CHECK(x11_media_keysym("previous") == "XF86AudioPrev");
@@ -441,16 +362,6 @@ TEST(mac_tool_builders) {
     CHECK(mac_app_alias("chrome") == "Google Chrome");
     CHECK(mac_app_alias("no-such-app").empty());
 
-    Argv a = build_mac_set_volume_argv(60);
-    CHECK(a[0] == "osascript" && a[1] == "-e");
-    CHECK(has(a, "set volume output volume 60"));
-    CHECK(has(a, "set volume output muted false"));
-    a = build_mac_set_volume_argv(0);
-    CHECK(has(a, "set volume output volume 0"));
-    CHECK(!has(a, "set volume output muted false"));
-    CHECK(build_mac_set_mute_argv(true) == (Argv{"osascript", "-e", "set volume output muted true"}));
-    CHECK(build_mac_set_mute_argv(false) == (Argv{"osascript", "-e", "set volume output muted false"}));
-    CHECK(build_mac_lock_argv() == (Argv{"pmset", "displaysleepnow"}));
 
     uint32_t flags = 0;
     CHECK(mac_keycode_for("a", &flags) == 0 && flags == 0);
@@ -491,12 +402,5 @@ TEST(mac_tool_builders) {
 }
 #endif
 
-#ifdef __linux__
-TEST(linux_lock_argv) {
-    CHECK(build_linux_lock_argv(true, true) == (Argv{"loginctl", "lock-session"}));
-    CHECK(build_linux_lock_argv(false, true) == (Argv{"xdg-screensaver", "lock"}));
-    CHECK(build_linux_lock_argv(false, false).empty());
-}
-#endif
 
 #endif  // !_WIN32

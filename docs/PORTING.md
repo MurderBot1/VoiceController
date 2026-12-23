@@ -15,7 +15,7 @@ smoke tests only. Per-feature status is tracked in [`docs/QA.md`](QA.md); the on
 | Rebinding | `Binding` config + Settings chips/capture | same `Binding` contract and config migration; Qt binding capture UI |
 | Audio | WASAPI/waveOut | miniaudio vendored single header, dlopen'd PulseAudio/ALSA/JACK on Linux, CoreAudio frameworks on macOS |
 | Speech | sherpa-onnx DLL packs (delay-loaded) | sherpa-onnx v2.0.4 packs downloaded and `dlopen`'d at runtime (`src/posix/speech_engine_unix.cpp`, `provision_unix.cpp`, `gpu_detect_unix.cpp`); CPU on both, CUDA on Linux NVIDIA, CoreML on Apple Silicon |
-| Built-in tools | full set in `src/tools/*.cpp` | full set via `src/tools/builtin_unix.cpp` (`src/posix/tools_unix_common.cpp`, `src/mac/tools_mac.mm`, `src/linux/tools_linux.cpp`), names/schemas/tiers matching Windows |
+| Built-in tools | full set in `src/tools/*.cpp` | full set via `src/tools/builtin_unix.cpp` (`src/posix/tools_unix_common.cpp`, `src/mac/tools_mac.mm`, `src/linux/desktop_linux.cpp`), names/schemas/tiers matching Windows |
 | Browser tools | UI Automation | macOS Accessibility (`src/mac/browser_mac.mm`); Linux AT-SPI2 via GDBus/GIO + XTest fallbacks (`src/linux/browser_linux.cpp`) |
 | Plugin tools / skills / history | yes | same portable code |
 | Install / autostart / single instance | Start Menu, HKCU Run, mutex | Linux `.desktop` entries + XDG autostart; macOS LaunchAgent; `flock` + Unix-socket single instance (`src/posix/`) |

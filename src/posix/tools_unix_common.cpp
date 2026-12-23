@@ -25,6 +25,10 @@
 #include "util.h"
 
 #ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/ps/IOPSKeys.h>
+#include <IOKit/ps/IOPowerSources.h>
+#include <mach/mach.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #endif
@@ -213,98 +217,6 @@ ScrollSpec parse_scroll(const json& args) {
 // Volume
 // ---------------------------------------------------------------------------------------------------------------
 
-VolumeBackend choose_volume_backend(bool wpctl, bool pactl, bool amixer) {
-    if (wpctl) return VolumeBackend::Wpctl;
-    if (pactl) return VolumeBackend::Pactl;
-    if (amixer) return VolumeBackend::Amixer;
-    return VolumeBackend::Unknown;
-}
-
-VolumeState parse_wpctl_volume(const std::string& out) {
-    VolumeState st;
-    auto pos = out.find("Volume:");
-    if (pos == std::string::npos) return st;
-    double v = std::atof(out.c_str() + pos + 7);
-    st.percent = (int)std::lround(v * 100.0);
-    st.muted = out.find("[MUTED]") != std::string::npos;
-    st.ok = true;
-    return st;
-}
-
-VolumeState parse_pactl_volume(const std::string& volume_out, const std::string& mute_out) {
-    VolumeState st;
-    auto pos = volume_out.find("Volume:");
-    if (pos == std::string::npos) return st;
-    auto pct = volume_out.find('%', pos);
-    if (pct == std::string::npos) return st;
-    size_t s = pct;
-    while (s > pos && std::isdigit((unsigned char)volume_out[s - 1])) --s;
-    if (s == pct) return st;
-    st.percent = std::atoi(volume_out.substr(s, pct - s).c_str());
-    st.muted = to_lower(mute_out).find("mute: yes") != std::string::npos;
-    st.ok = true;
-    return st;
-}
-
-VolumeState parse_amixer_volume(const std::string& out) {
-    VolumeState st;
-    auto pct = out.find('%');
-    if (pct == std::string::npos) return st;
-    size_t s = pct;
-    while (s > 0 && std::isdigit((unsigned char)out[s - 1])) --s;
-    if (s == pct) return st;
-    st.percent = std::atoi(out.substr(s, pct - s).c_str());
-    st.muted = out.find("[off]") != std::string::npos;
-    st.ok = true;
-    return st;
-}
-
-VolumeState parse_mac_volume(const std::string& volume_out, const std::string& mute_out) {
-    VolumeState st;
-    std::string v = trim(volume_out);
-    if (v.empty()) return st;
-    char* end = nullptr;
-    long n = std::strtol(v.c_str(), &end, 10);
-    if (end == v.c_str()) return st;
-    st.percent = (int)std::clamp<long>(n, 0, 100);
-    st.muted = to_lower(trim(mute_out)) == "true";
-    st.ok = true;
-    return st;
-}
-
-Argv build_volume_get(VolumeBackend b) {
-    switch (b) {
-        case VolumeBackend::Wpctl: return {"wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"};
-        case VolumeBackend::Pactl: return {"pactl", "get-sink-volume", "@DEFAULT_SINK@"};
-        case VolumeBackend::Amixer: return {"amixer", "get", "Master"};
-        default: return {};
-    }
-}
-
-Argv build_volume_get_mute(VolumeBackend b) {
-    if (b == VolumeBackend::Pactl) return {"pactl", "get-sink-mute", "@DEFAULT_SINK@"};
-    return {};
-}
-
-Argv build_volume_set(VolumeBackend b, int percent) {
-    std::string p = std::to_string(std::clamp(percent, 0, 100)) + "%";
-    switch (b) {
-        case VolumeBackend::Wpctl: return {"wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", p};
-        case VolumeBackend::Pactl: return {"pactl", "set-sink-volume", "@DEFAULT_SINK@", p};
-        case VolumeBackend::Amixer: return {"amixer", "-q", "set", "Master", p};
-        default: return {};
-    }
-}
-
-Argv build_volume_mute(VolumeBackend b, bool mute) {
-    switch (b) {
-        case VolumeBackend::Wpctl: return {"wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", mute ? "1" : "0"};
-        case VolumeBackend::Pactl: return {"pactl", "set-sink-mute", "@DEFAULT_SINK@", mute ? "1" : "0"};
-        case VolumeBackend::Amixer: return {"amixer", "-q", "set", "Master", mute ? "mute" : "unmute"};
-        default: return {};
-    }
-}
-
 std::string volume_status_text(const VolumeState& st) {
     return "Volume is " + std::to_string(st.percent) + "%" + (st.muted ? " (muted)" : "");
 }
@@ -312,14 +224,6 @@ std::string volume_status_text(const VolumeState& st) {
 // ---------------------------------------------------------------------------------------------------------------
 // Media keys
 // ---------------------------------------------------------------------------------------------------------------
-
-std::string playerctl_verb(const std::string& action) {
-    if (action == "play_pause") return "play-pause";
-    if (action == "next") return "next";
-    if (action == "previous") return "previous";
-    if (action == "stop") return "stop";
-    return "";
-}
 
 std::string x11_media_keysym(const std::string& action) {
     if (action == "play_pause") return "XF86AudioPlay";
@@ -618,22 +522,14 @@ bool cpu_times(unsigned long long* idle, unsigned long long* total) {
 
 double used_memory_bytes(uint64_t total) {
 #ifdef __APPLE__
-    auto r = run({"vm_stat"});
-    if (!r.ok()) return 0;
-    double page = 4096;
-    std::istringstream ss(r.output);
-    std::string line;
-    double avail = 0;
-    while (std::getline(ss, line)) {
-        auto pos = line.find("page size of ");
-        if (pos != std::string::npos) page = std::atof(line.c_str() + pos + 13);
-        auto colon = line.find(':');
-        if (colon == std::string::npos) continue;
-        auto val = [&] { return std::atof(line.c_str() + colon + 1); };
-        if (line.rfind("Pages free", 0) == 0 || line.rfind("Pages inactive", 0) == 0 ||
-            line.rfind("Pages speculative", 0) == 0)
-            avail += val() * page;
-    }
+    const mach_port_t host = mach_host_self();
+    vm_size_t page = 0;
+    vm_statistics64_data_t vm{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    if (host_page_size(host, &page) != KERN_SUCCESS ||
+        host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &count) != KERN_SUCCESS)
+        return 0;
+    const double avail = (double)(vm.free_count + vm.inactive_count) * page;  // free_count includes speculative
     return (double)total - avail;
 #else
     std::istringstream ss(read_proc_file("/proc/meminfo"));
@@ -651,16 +547,28 @@ double used_memory_bytes(uint64_t total) {
 
 std::string battery_text() {
 #ifdef __APPLE__
-    auto r = run({"pmset", "-g", "batt"});
-    if (!r.ok()) return "no battery";
-    const std::string& out = r.output;
-    auto p = out.find('%');
-    if (p == std::string::npos) return "no battery";
-    size_t s = p;
-    while (s > 0 && std::isdigit((unsigned char)out[s - 1])) --s;
-    std::string res = out.substr(s, p - s + 1);
-    if (out.find("AC Power") != std::string::npos) res += " (plugged in)";
-    return res;
+    CFTypeRef info = IOPSCopyPowerSourcesInfo();
+    if (!info) return "no battery";
+    CFArrayRef list = IOPSCopyPowerSourcesList(info);
+    std::string result = "no battery";
+    for (CFIndex k = 0; list && k < CFArrayGetCount(list); ++k) {
+        CFDictionaryRef d = IOPSGetPowerSourceDescription(info, CFArrayGetValueAtIndex(list, k));
+        if (!d) continue;
+        auto number = [&](CFStringRef key) {
+            int v = -1;
+            if (auto n = (CFNumberRef)CFDictionaryGetValue(d, key)) CFNumberGetValue(n, kCFNumberIntType, &v);
+            return v;
+        };
+        const int cur = number(CFSTR(kIOPSCurrentCapacityKey)), max = number(CFSTR(kIOPSMaxCapacityKey));
+        if (cur < 0 || max <= 0) continue;
+        auto state = (CFStringRef)CFDictionaryGetValue(d, CFSTR(kIOPSPowerSourceStateKey));
+        const bool plugged = state && CFStringCompare(state, CFSTR(kIOPSACPowerValue), 0) == kCFCompareEqualTo;
+        result = std::to_string(cur * 100 / max) + "%" + (plugged ? " (charging/plugged in)" : "");
+        break;
+    }
+    if (list) CFRelease(list);
+    CFRelease(info);
+    return result;
 #else
     std::error_code ec;
     for (auto& e : fs::directory_iterator("/sys/class/power_supply", ec)) {
@@ -679,9 +587,21 @@ std::string system_stats() {
     auto info = platform::system_info();
     char cpu[96];
 #ifdef __APPLE__
-    double la[3] = {0, 0, 0};
-    getloadavg(la, 3);
-    snprintf(cpu, sizeof(cpu), "CPU load average %.2f over %u cores", la[0], info.cpu_count);
+    auto ticks = [](unsigned long long* idle, unsigned long long* total) {
+        host_cpu_load_info_data_t load{};
+        mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
+        if (host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, reinterpret_cast<host_info_t>(&load), &count) != KERN_SUCCESS)
+            return false;
+        *idle = load.cpu_ticks[CPU_STATE_IDLE];
+        *total = 0;
+        for (auto t : load.cpu_ticks) *total += t;
+        return true;
+    };
+    unsigned long long i1 = 0, t1 = 0, i2 = 0, t2 = 0;
+    bool ok = ticks(&i1, &t1);
+    if (ok) usleep(300 * 1000);
+    ok = ok && ticks(&i2, &t2) && t2 > t1;
+    snprintf(cpu, sizeof(cpu), "CPU %.0f%%", ok ? 100.0 * (1.0 - (double)(i2 - i1) / (double)(t2 - t1)) : 0.0);
 #else
     unsigned long long i1 = 0, t1 = 0, i2 = 0, t2 = 0;
     bool ok = cpu_times(&i1, &t1);

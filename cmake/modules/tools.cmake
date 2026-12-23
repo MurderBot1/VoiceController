@@ -15,7 +15,6 @@ if(APPLE)
     # CGEventPost / AXIsProcessTrusted live in ApplicationServices (CoreGraphics + ApplicationServices).
     list(APPEND VC_UNIX_LIBS "-framework ApplicationServices")
 elseif(UNIX)
-    list(APPEND VC_UNIX_SOURCES src/linux/tools_linux.cpp)
     # X11 (windows, XTest input) is optional: without the dev packages only the accessibility parts work.
     find_package(X11 QUIET)
     if(X11_FOUND)
