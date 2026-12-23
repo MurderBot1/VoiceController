@@ -401,7 +401,7 @@ std::string list(const fs::path& path, std::vector<Item>& out, const Options& re
     Options options = requested;
     options.skip_links = true;  // nothing is created, so a link is no reason to refuse
     options.make_links = false;
-    const Utf8Locale locale;
+    [[maybe_unused]] const Utf8Locale locale;
     Reader r;
     if (auto e = open(path, options, r); !e.empty()) return e;
     Entry e;
@@ -416,7 +416,7 @@ std::string list(const fs::path& path, std::vector<Item>& out, const Options& re
 
 std::string extract(const fs::path& path, const fs::path& dest, const Options& options) {
     std::error_code ec;
-    const Utf8Locale locale;
+    [[maybe_unused]] const Utf8Locale locale;
     const uint64_t archive_size = fs::file_size(path, ec);
     if (ec) return "could not read the archive";
     uint64_t declared = 0;

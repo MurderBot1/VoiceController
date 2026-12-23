@@ -35,6 +35,10 @@ function(vc_add_libarchive)
     set(CMAKE_WARN_DEPRECATED OFF)
     set(BUILD_SHARED_LIBS OFF)
     set(BUILD_TESTING OFF)
+    if(NOT WIN32)
+        set(CMAKE_C_STANDARD 11)  # libgit2 leaves 90 in the cache, which hides types these libraries look for
+        set(CMAKE_C_EXTENSIONS ON)
+    endif()
 
     set(b ${bzip2_SOURCE_DIR})
     add_library(vc_bzip2 STATIC EXCLUDE_FROM_ALL ${b}/blocksort.c ${b}/huffman.c ${b}/crctable.c ${b}/randtable.c

@@ -27,6 +27,10 @@ using Microsoft::WRL::ComPtr;
 
 namespace vc::tools {
 namespace fs = std::filesystem;
+namespace {
+std::string show(const fs::path& p) { return narrow(p.wstring()); }
+}  // namespace
+
 #ifdef _WIN32
 namespace {
 // ---- Recycle Bin ----------------------------------------------------------------------------------------------
@@ -121,7 +125,6 @@ bool opens_without_asking(const fs::path& p) {
 namespace {
 
 
-std::string show(const fs::path& p) { return narrow(p.wstring()); }
 
 #ifndef _WIN32
 std::string clip(const std::string& s, size_t n) { return s.size() <= n ? s : s.substr(0, n) + "..."; }
