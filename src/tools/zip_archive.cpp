@@ -23,7 +23,7 @@ namespace {
 namespace fs = std::filesystem;
 
 bool stopped(const std::atomic<bool>* cancel) { return cancel && cancel->load(); }
-std::string show(const fs::path& p) { return narrow(p.wstring()); }
+std::string show(const fs::path& p) { return narrow(wide(p)); }
 
 struct File {
     FILE* f = nullptr;
@@ -81,7 +81,7 @@ time_t modified(const fs::path& p) {
 
 std::string collect(const fs::path& source, std::vector<Item>& out, const std::atomic<bool>* cancel) {
     std::error_code ec;
-    const std::wstring top = source.filename().wstring();
+    const std::wstring top = wide(source.filename());
     if (is_link(source)) return show(source) + " is a link, which is not added to zips";
     if (!fs::is_directory(source, ec)) {
         out.push_back({source, top, false});
@@ -97,7 +97,11 @@ std::string collect(const fs::path& source, std::vector<Item>& out, const std::a
             continue;
         }
         if (!dir && !it->is_regular_file(ec)) continue;  // a pipe or socket would never end
-        const std::wstring rel = top + L"/" + p.lexically_relative(source).generic_wstring();
+        std::wstring below = wide(p.lexically_relative(source));
+#ifdef _WIN32
+        std::replace(below.begin(), below.end(), L'\\', L'/');
+#endif
+        const std::wstring rel = top + L"/" + below;
         out.push_back({p, dir ? rel + L"/" : rel, dir});
         if (out.size() > archive::Limits{}.max_entries) return "too many files";
     }
@@ -130,7 +134,7 @@ std::string create(const std::vector<fs::path>& sources, const fs::path& dest, c
     std::vector<Item> items;
     std::set<std::wstring> tops;
     for (const auto& s : sources) {
-        if (!tops.insert(lower(s.filename().wstring())).second) return "two of the items are both called " + show(s.filename());
+        if (!tops.insert(lower(wide(s.filename()))).second) return "two of the items are both called " + show(s.filename());
         if (auto e = collect(s, items, cancel); !e.empty()) return e;
     }
     std::error_code ec;

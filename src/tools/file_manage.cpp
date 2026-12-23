@@ -28,7 +28,7 @@ using Microsoft::WRL::ComPtr;
 namespace vc::tools {
 namespace fs = std::filesystem;
 namespace {
-std::string show(const fs::path& p) { return narrow(p.wstring()); }
+std::string show(const fs::path& p) { return narrow(wide(p)); }
 }  // namespace
 
 #ifdef _WIN32
@@ -227,12 +227,12 @@ std::string zip_files(const json& a) {
     fs::path dest;
     if (d.empty()) {
         dest = sources[0];
-        dest.replace_extension(L".zip");
+        dest.replace_extension(".zip");
         dest = fileops::unique_path(dest);
     } else {
         dest = fileops::resolve_path(d, error);
         if (dest.empty()) return error;
-        if (to_lower(show(dest.extension())) != ".zip") dest += L".zip";
+        if (to_lower(show(dest.extension())) != ".zip") dest += ".zip";
     }
     if (fs::exists(dest, ec)) return "Error: " + show(dest) + " already exists (nothing is overwritten)";
     if (!fs::is_directory(dest.parent_path(), ec)) return "Error: destination folder does not exist";
@@ -274,7 +274,7 @@ std::string unzip_file(const json& a) {
     std::string d = a.value("destination", "");
     fs::path dest;
     if (d.empty()) {
-        fs::path name = archive::base_name(source);
+        fs::path name = to_path(archive::base_name(source));
 #ifndef _WIN32
         // "Tool.app.zip" is unpacked into a plain folder holding the app, not into something that looks like one.
         if (fileops::is_executable_type(name)) name += " files";
@@ -334,12 +334,12 @@ void register_file_manage_tools(Registry& r) {
                if (p.empty()) return error;
                if (name.empty() || name.find_first_of("\\/:*?\"<>|") != std::string::npos || name.back() == '.')
                    return "Error: invalid new name";
-               auto e = fileops::move_item(p, p.parent_path() / widen(name));
+               auto e = fileops::move_item(p, p.parent_path() / to_path(widen(name)));
                return e.empty() ? "Renamed to " + name : "Error: " + e;
            },
            [](const json& a) { return "Rename " + a.value("path", "") + " to " + a.value("new_name", ""); },
            [](const json& a) {  // ask only when the new name turns it into something that runs
-               return !fileops::is_risky_destination(fs::path(widen(trim(a.value("new_name", "")))));
+               return !fileops::is_risky_destination(to_path(widen(trim(a.value("new_name", "")))));
            }});
 
     r.add({"zip_files", "Compress files or folders into a new .zip file. Never overwrites.",

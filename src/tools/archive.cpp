@@ -165,8 +165,8 @@ std::string open(const fs::path& path, const Options& options, Reader& out) {
                          archive_read_support_format_cpio, archive_read_support_format_ar})
         format(a);
     // "raw" accepts any bytes, so it is only for names that say they are one compressed file (not a compressed tar).
-    const std::wstring ext = lower(path.extension().wstring());
-    if (is_compressor_suffix(ext) && lower(path.stem().extension().wstring()) != L".tar") archive_read_support_format_raw(a);
+    const std::wstring ext = lower(wide(path.extension()));
+    if (is_compressor_suffix(ext) && lower(wide(path.stem().extension())) != L".tar") archive_read_support_format_raw(a);
     archive_read_set_option(a, "zip", "hdrcharset", "CP437");  // names not marked as UTF-8 are in the old DOS code page
     archive_read_set_option(a, "tar", "hdrcharset", "UTF-8");
     if (!options.password.empty()) archive_read_add_passphrase(a, options.password.c_str());
@@ -213,7 +213,7 @@ bool next(struct ::archive* a, const fs::path& path, const Options& options, Ent
 
     std::wstring name;
     if (raw) {
-        name = path.stem().wstring();  // the one file in "notes.txt.gz" is "notes.txt"
+        name = wide(path.stem());  // the one file in "notes.txt.gz" is "notes.txt"
 #ifdef _WIN32
     } else if (const wchar_t* w = archive_entry_pathname_w(h)) {
         name = w;
@@ -393,8 +393,8 @@ bool safe_entry_name(const std::wstring& name) {
 
 std::wstring base_name(const fs::path& path) {
     fs::path stem = path.stem();
-    if (lower(stem.extension().wstring()) == L".tar") stem = stem.stem();
-    return stem.wstring();
+    if (lower(wide(stem.extension())) == L".tar") stem = stem.stem();
+    return wide(stem);
 }
 
 std::string list(const fs::path& path, std::vector<Item>& out, const Options& requested) {
@@ -430,7 +430,7 @@ std::string extract(const fs::path& path, const fs::path& dest, const Options& o
     const bool existed = fs::exists(dest, ec);
     if (existed && !(fs::is_directory(dest, ec) && fs::is_empty(dest, ec))) return "the destination is not an empty folder";
     if (!existed) {
-        if (!fs::create_directories(dest, ec) || ec) return "cannot create " + narrow(dest.wstring());
+        if (!fs::create_directories(dest, ec) || ec) return "cannot create " + narrow(wide(dest));
         folders.push_back(dest);
     }
     const fs::space_info space = fs::space(dest, ec);
@@ -447,9 +447,9 @@ std::string extract(const fs::path& path, const fs::path& dest, const Options& o
         }
         if (e.link && !options.make_links && options.links_left_out) ++*options.links_left_out;
         if (e.kind == Kind::Skip) continue;
-        const fs::path rel(e.name);
+        const fs::path rel = to_path(e.name);
         if (e.link) {
-            links.push_back({rel, fs::path(e.target), e.hard});
+            links.push_back({rel, to_path(e.target), e.hard});
             continue;
         }
         if (!make_folders(dest, e.kind == Kind::Dir ? rel : rel.parent_path(), folders)) {
@@ -483,7 +483,7 @@ std::string extract(const fs::path& path, const fs::path& dest, const Options& o
         } else {
             ec = std::make_error_code(std::errc::not_a_directory);
         }
-        if (ec) error = "could not make the link " + narrow(link.at.wstring());
+        if (ec) error = "could not make the link " + narrow(wide(link.at));
         else files.push_back(at);
     }
     // A compressed run of zeros reads as a tar with nothing in it; do not call that a success.

@@ -17,9 +17,9 @@ bool exists_any(const fs::path& p) {
 
 fs::path unique_path(const fs::path& p) {
     if (!exists_any(p)) return p;
-    const std::wstring stem = p.stem().wstring(), ext = p.extension().wstring();
+    const std::wstring stem = wide(p.stem()), ext = wide(p.extension());
     for (int i = 2;; ++i) {
-        fs::path c = p.parent_path() / (stem + L" (" + std::to_wstring(i) + L")" + ext);
+        fs::path c = p.parent_path() / to_path(stem + L" (" + std::to_wstring(i) + L")" + ext);
         if (!exists_any(c)) return c;
     }
 }
@@ -44,7 +44,7 @@ std::string category_of(const fs::path& file) {
                      L".yaml", L".yml", L".ps1", L".bat", L".sh"});
         return m;
     }();
-    std::wstring e = file.extension().wstring();
+    std::wstring e = wide(file.extension());
     for (wchar_t& c : e) c = (wchar_t)std::towlower(c);
     auto it = table.find(e);
     return it == table.end() ? "" : it->second;
@@ -61,9 +61,9 @@ std::string summarize_plan(const Plan& plan, size_t max_lines) {
     }
     out += "; " + std::to_string(plan.left_alone) + " left where they are.";
     for (size_t i = 0; i < plan.moves.size() && i < max_lines; ++i)
-        out += "\n" + narrow(plan.moves[i].from.filename().wstring()) + " -> " + plan.moves[i].category +
+        out += "\n" + narrow(wide(plan.moves[i].from.filename())) + " -> " + plan.moves[i].category +
                static_cast<char>(fs::path::preferred_separator) +
-               narrow(plan.moves[i].to.filename().wstring());
+               narrow(wide(plan.moves[i].to.filename()));
     if (max_lines && plan.moves.size() > max_lines) out += "\n... and " + std::to_string(plan.moves.size() - max_lines) + " more";
     return out;
 }
