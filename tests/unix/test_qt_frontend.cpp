@@ -92,14 +92,15 @@ TEST(qt_frontend_tray_actions_update_config) {
     CHECK(fe.tray().icon() == Tray::Icon::Paused);
     fe.tray().pause_action()->trigger();
     CHECK(!cfg.paused);
+    CHECK(saves == 2);
     fe.tray().tts_action()->trigger();  // toggles Voice feedback off
     CHECK(!cfg.tts_enabled);
     CHECK(!fe.tray().tts_enabled());
-    CHECK(saves == 1);
+    CHECK(saves == 3);
 
     fe.tray().repair_action()->trigger();  // forgets cached GPU failures
     CHECK(cfg.failed_backends.empty());
-    CHECK(saves == 2);
+    CHECK(saves == 4);
 
     // Settings action opens A10's window (stub until it lands) without crashing.
     fe.tray().settings_action()->trigger();
