@@ -425,9 +425,9 @@ again after an update. Linux without a secret service: the key lands in the 0600
 **P2 — Active window.** Focus a text editor and ask "what window am I in?" (macOS needs Accessibility for the title; on
 Wayland only XWayland windows are seen). Set HUD monitor to "active window" on two monitors, one of them scaled.
 
-**Dictation formatting.** In a plain Markdown editor hold the dictation button for: "toggle bullets", "apples", "pears new
-line plums", "toggle bullets thanks", then the same with numbers and boxes. Items get their markers, the text after the
-list follows a blank line. "He said open quote hello end quote" gives He said "hello".
+**Dictation formatting.** In a plain Markdown editor hold the dictation button for "toggle bullets apples new line pears", then,
+holding again, "thanks"; repeat with numbers and boxes. Items get their markers, "thanks" follows a blank line and is not
+a list item. "He said open quote hello end quote" gives He said "hello".
 
 **Pause.** Tray menu > Pause listening: the icon turns grey and the push-to-talk button does what it normally does in
 other apps. Choose it again to resume; quit while paused and the app starts paused.

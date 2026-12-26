@@ -6,7 +6,7 @@ Control your computer with your voice. Hold a push-to-talk button, speak, releas
   packaged as a `.app`/`.zip`/`.dmg` or `AppImage`/`.tar.gz`).
 - **Local** speech-to-text (Parakeet TDT 0.6B v3 via sherpa-onnx) and text-to-speech (Kokoro-82M). Nothing you say is
   uploaded by the speech engine.
-- **Dictation:** bind a second button in Settings, hold it and speak, and the text is typed where your cursor is (no AI involved). Spoken commands: "new line", "new paragraph", "open quote" / "end quote", "open parenthesis" / "close parenthesis", and, writing Markdown, "toggle bold", "toggle italics", "toggle code", "toggle bullets", "toggle numbers" and "toggle boxes" (checkboxes).
+- **Dictation:** bind a second button in Settings, hold it and speak, and the text is typed where your cursor is (no AI involved). Spoken commands: "new line", "new paragraph", "open quote" / "end quote", "open parenthesis" / "close parenthesis", and, writing Markdown, "toggle bold", "toggle italics", "toggle code", "toggle bullets", "toggle numbers" and "toggle boxes" (checkboxes). Toggles last until you let go of the button.
 - **Pause:** "Pause listening" in the tray icon's menu stops watching your buttons without quitting.
 - **Push-to-talk rebindable to any key (with optional modifiers) or mouse button** on every platform: up to 3
   bindings, key/mouse capture UI, optional blocking of the bound key/click, legacy `ptt_button` configs migrate

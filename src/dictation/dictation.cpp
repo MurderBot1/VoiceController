@@ -48,6 +48,8 @@ bool makes_literal(const std::string& previous_word) {
     return std::any_of(std::begin(kWords), std::end(kWords), [&](const char* k) { return w == k; });
 }
 
+enum class List { None, Bullets, Numbers, Boxes };
+
 enum class Command { None, Line, Paragraph, OpenQuote, CloseQuote, OpenParen, CloseParen, Bold, Italic, Code, Bullets, Numbers, Boxes };
 
 struct Phrase {
@@ -95,7 +97,12 @@ Command command_at(const std::vector<std::string>& words, size_t i, size_t& used
 
 class Writer {
 public:
-    explicit Writer(Format& s) : s_(s), mid_line_(s.mid_line), space_(s.owed_space) { start_item(); }
+    explicit Writer(bool after_list) : after_list_(after_list), mid_line_(after_list) {}
+
+    bool in_list() const { return list_ != List::None; }
+    bool is_open(const std::string& mark) const {
+        return std::any_of(open_.begin(), open_.end(), [&](const Open& o) { return o.mark == mark; });
+    }
 
     void word(std::string w) {
         if (line_start_) w[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(w[0])));
@@ -111,20 +118,26 @@ public:
 
     void line_break(int count) {
         text_.append(static_cast<size_t>(count), '\n');
-        mid_line_ = space_ = false;
+        mid_line_ = space_ = after_list_ = false;
         line_start_ = true;
-        opened_ = false;
-        prefix_ = s_.list != Format::List::None;
+        prefix_ = in_list();
     }
 
-    void open(const char* mark) {
+    // `mark` closes the pair: ")" for a parenthesis, the mark itself otherwise.
+    void open(const char* mark, const char* closer) {
         lead(space_);
+        const size_t before = text_.size();
         text_ += mark;
         wrote(false);
-        opened_ = true;
+        open_.push_back({closer, before, text_.size()});
     }
 
-    void close(const char* mark, std::string tail) {
+    void close(const std::string& mark, std::string tail) {
+        for (size_t i = open_.size(); i-- > 0;)
+            if (open_[i].mark == mark) {
+                open_.erase(open_.begin() + static_cast<std::ptrdiff_t>(i));
+                break;
+            }
         if (!text_.empty() && text_.back() == ',') text_.pop_back();  // the pause before "end quote"
         if (!text_.empty() && std::string(".!?").find(text_.back()) != std::string::npos) tail.clear();
         lead(false);
@@ -133,49 +146,55 @@ public:
         line_start_ = false;
     }
 
-    std::string list(Format::List kind) {
-        const char* name = kind == Format::List::Bullets ? "Bullets" : kind == Format::List::Numbers ? "Numbered list" : "Checkboxes";
-        const bool on = s_.list != kind;
-        s_.list = on ? kind : Format::List::None;
-        s_.number = 0;
-        if (!on) {
-            s_.list_ended = s_.list_ended || s_.in_list;
-            s_.in_list = false;
-        }
+    void toggle_list(List kind) {
+        const bool on = list_ != kind;
+        if (!on && item_typed_) blank_line_ = true;
+        list_ = on ? kind : List::None;
+        number_ = 0;
+        item_typed_ = false;
         prefix_ = on;
         line_start_ = true;
         space_ = mid_line_ && !on;
-        return std::string(name) + (on ? " on" : " off");
     }
 
-    // Records how the typing ends and returns the text.
+    // Closes what is still open (an opening mark with nothing after it is taken back) and returns the text.
     std::string finish() {
-        if (!text_.empty()) {
-            s_.mid_line = text_.back() != '\n';
-            s_.owed_space = s_.mid_line && !opened_ && s_.open();
+        size_t end = text_.size();
+        while (end > 0 && text_[end - 1] == '\n') --end;
+        const std::string breaks = text_.substr(end);
+        text_.resize(end);
+        while (!open_.empty()) {
+            const Open o = open_.back();
+            open_.pop_back();
+            if (text_.size() == o.end) text_.resize(o.start);
+            else text_ += o.mark;
         }
-        return text_;
+        while (!text_.empty() && text_.back() == ' ') text_.pop_back();
+        return text_ + breaks;
     }
 
+    bool ends_in_list() const { return item_typed_; }
 
 private:
-    // Each dictation in a list is an item of its own, unless it continues a quote or the like.
-    void start_item() { prefix_ = s_.list != Format::List::None && !(s_.open() && mid_line_); }
+    struct Open {
+        std::string mark;
+        size_t start, end;  // of the opening mark in text_
+    };
 
     // What goes before the next thing typed.
     void lead(bool space) {
-        if (s_.list_ended) {
-            if (mid_line_) text_ += "\n\n";
-            else text_ += '\n';
-            s_.list_ended = mid_line_ = space = false;
+        if (blank_line_ || (after_list_ && !in_list())) {  // below the list that just ended
+            text_ += mid_line_ ? "\n\n" : "\n";
+            blank_line_ = after_list_ = mid_line_ = space = false;
         }
-        if (prefix_) {
+        if (prefix_ || after_list_) {
             if (mid_line_) text_ += '\n';
-            if (s_.list == Format::List::Bullets) text_ += "- ";
-            else if (s_.list == Format::List::Boxes) text_ += "- [ ] ";
-            else text_ += std::to_string(++s_.number) + ". ";
+            after_list_ = false;
+            if (list_ == List::Bullets) text_ += "- ";
+            else if (list_ == List::Boxes) text_ += "- [ ] ";
+            else text_ += std::to_string(++number_) + ". ";
             prefix_ = false;
-            s_.in_list = true;
+            item_typed_ = true;
             space = false;
         }
         if (space) text_ += ' ';
@@ -184,51 +203,58 @@ private:
     void wrote(bool space_next) {
         mid_line_ = true;
         space_ = space_next;
-        opened_ = false;
     }
 
-    Format& s_;
     std::string text_;
+    std::vector<Open> open_;
+    List list_ = List::None;
+    int number_ = 0;
+    bool after_list_;          // still right after an earlier list
     bool mid_line_;
-    bool space_;               // a space is needed before the next word
+    bool space_ = false;       // a space is needed before the next word
     bool line_start_ = true;   // the next word gets a capital
     bool prefix_ = false;      // a list marker is due
-    bool opened_ = false;      // the last thing typed was an opening mark
+    bool item_typed_ = false;  // the current list has items
+    bool blank_line_ = false;  // a list was switched off
 };
 
 }  // namespace
 
-Formatted format_transcript(const std::string& raw, Format& state) {
+Formatted format_transcript(const std::string& raw, bool after_list) {
     const std::vector<std::string> words = split_words(raw);
     Formatted out;
-    Writer w(state);
+    Writer w(after_list);
     for (size_t i = 0; i < words.size(); ++i) {
         std::string tail;
         size_t used = 0;
         Command command = command_at(words, i, used, tail);
-        const bool closes = (command == Command::CloseQuote && state.quote) || (command == Command::CloseParen && state.parens > 0);
+        const bool closes = (command == Command::CloseQuote && w.is_open("\"")) || (command == Command::CloseParen && w.is_open(")"));
         // In a list, items often end in "one" ("the red one, new line"), so that word does not protect a command there.
-        const bool item_end = state.list != Format::List::None && i > 0 && bare(words[i - 1]) == "one";
+        const bool item_end = w.in_list() && i > 0 && bare(words[i - 1]) == "one";
         if (command != Command::None && !closes && !item_end && i > 0 && makes_literal(words[i - 1])) command = Command::None;
         // "Bold", "italics" and "code" open and close with the same words.
-        auto pair = [&](bool& on, const char* mark) {
-            on = !on;
-            if (on) w.open(mark);
-            else w.close(mark, tail);
+        auto style = [&](const char* mark) {
+            if (w.is_open(mark)) w.close(mark, tail);
+            else w.open(mark, mark);
+            out.toggled = true;
+        };
+        auto list = [&](List kind) {
+            w.toggle_list(kind);
+            out.toggled = true;
         };
         switch (command) {
         case Command::Line: w.line_break(1); break;
         case Command::Paragraph: w.line_break(2); break;
-        case Command::OpenQuote: state.quote = true; w.open("\""); break;
-        case Command::CloseQuote: state.quote = false; w.close("\"", tail); break;
-        case Command::OpenParen: ++state.parens; w.open("("); break;
-        case Command::CloseParen: state.parens = std::max(0, state.parens - 1); w.close(")", tail); break;
-        case Command::Bold: pair(state.bold, "**"); break;
-        case Command::Italic: pair(state.italic, "*"); break;
-        case Command::Code: pair(state.code, "`"); break;
-        case Command::Bullets: out.notice = w.list(Format::List::Bullets); break;
-        case Command::Numbers: out.notice = w.list(Format::List::Numbers); break;
-        case Command::Boxes: out.notice = w.list(Format::List::Boxes); break;
+        case Command::OpenQuote: w.open("\"", "\""); break;
+        case Command::CloseQuote: w.close("\"", tail); break;
+        case Command::OpenParen: w.open("(", ")"); break;
+        case Command::CloseParen: w.close(")", tail); break;
+        case Command::Bold: style("**"); break;
+        case Command::Italic: style("*"); break;
+        case Command::Code: style("`"); break;
+        case Command::Bullets: list(List::Bullets); break;
+        case Command::Numbers: list(List::Numbers); break;
+        case Command::Boxes: list(List::Boxes); break;
         case Command::None: {
             std::string punct;
             if (bare(words[i], &punct).empty()) w.punctuation(words[i]);
@@ -239,13 +265,11 @@ Formatted format_transcript(const std::string& raw, Format& state) {
         i += used - 1;
     }
     out.text = w.finish();
+    out.ends_in_list = w.ends_in_list();
     return out;
 }
 
-std::string clean_transcript(const std::string& raw) {
-    Format state;
-    return format_transcript(raw, state).text;
-}
+std::string clean_transcript(const std::string& raw) { return format_transcript(raw).text; }
 
 bool bindings_clash(const platform::Binding& a, const platform::Binding& b) {
     using platform::Binding;
@@ -257,34 +281,29 @@ bool bindings_clash(const platform::Binding& a, const platform::Binding& b) {
     return (BindingMatcher::modifier_bit(a.key) & b.modifiers) != 0 || (BindingMatcher::modifier_bit(b.key) & a.modifiers) != 0;
 }
 
-Delivery deliver(Typist& typist, const std::string& transcript, std::uint64_t expected_focus, Format* state) {
+Delivery deliver(Typist& typist, const std::string& transcript, std::uint64_t expected_focus, Cursor* cursor) {
     Delivery d;
-    Format next = state ? *state : Format{};
-    if (next.window && expected_focus && next.window != expected_focus) next = Format{};  // another window: start afresh
-    next.window = expected_focus;
-    const Formatted f = format_transcript(transcript, next);
+    const bool after_list = cursor && cursor->after_list && cursor->window == expected_focus;
+    const Formatted f = format_transcript(transcript, after_list);
     d.text = f.text;
-    d.notice = f.notice;
-    if (d.text.empty() && d.notice.empty()) return d;
+    if (d.text.empty()) {
+        if (f.toggled) d.result = Result::Toggled;
+        return d;
+    }
     if (expected_focus && typist.focus_id() != expected_focus) {
         d.result = Result::FocusChanged;
         d.text.clear();
         return d;
     }
-    if (d.text.empty()) {
-        d.result = Result::Switched;
-    } else {
-        if (typist.focus_is_password()) {
-            d.result = Result::Password;
-            d.text.clear();
-            return d;
-        }
-        std::string out = d.text;
-        if (out.back() != '\n' && !next.owed_space && !(next.open() && std::string("\"(*`").find(out.back()) != std::string::npos))
-            out += ' ';
-        d.result = typist.type(out, &d.error) ? Result::Typed : Result::Failed;
+    if (typist.focus_is_password()) {
+        d.result = Result::Password;
+        d.text.clear();
+        return d;
     }
-    if (state && d.result != Result::Failed) *state = next;
+    std::string out = d.text;
+    if (out.back() != '\n') out += ' ';
+    d.result = typist.type(out, &d.error) ? Result::Typed : Result::Failed;
+    if (cursor && d.result == Result::Typed) *cursor = {expected_focus, f.ends_in_list};
     return d;
 }
 

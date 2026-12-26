@@ -71,45 +71,43 @@ TEST(dictation_quotes_brackets_and_styles) {
     CHECK(clean_transcript("Read the end quote carefully.") == "Read the end quote carefully.");
 }
 
-TEST(dictation_lists_carry_over) {
-    using dictation::Result;
-    RecordingTypist t;
-    dictation::Format f;
-    const auto say = [&](const char* text) {
-        t.typed.clear();
-        return dictation::deliver(t, text, 7, &f);
-    };
-    auto d = say("Toggle bullets.");
-    CHECK(d.result == Result::Switched && d.notice == "Bullets on" && t.typed.empty());
-    say("apples");
-    CHECK(t.typed == "- Apples ");
-    say("pears new line plums");
-    CHECK(t.typed == "\n- Pears\n- Plums ");
-    say("toggle bullets thanks");
-    CHECK(t.typed == "\n\nThanks ");
-
-    say("toggle numbers one new line two");
-    CHECK(t.typed == "\n1. One\n2. Two ");
-    say("toggle numbers");
-    say("toggle boxes milk");
-    CHECK(t.typed == "\n\n- [ ] Milk ");
+TEST(dictation_lists) {
+    using dictation::clean_transcript;
+    CHECK(clean_transcript("toggle bullets apples new line pears") == "- Apples\n- Pears");
+    CHECK(clean_transcript("toggle numbers the red one new line two") == "1. The red one\n2. Two");
+    CHECK(clean_transcript("toggle boxes milk new line eggs toggle boxes thanks") == "- [ ] Milk\n- [ ] Eggs\n\nThanks");
 }
 
-TEST(dictation_open_quote_spans_two_dictations) {
+TEST(dictation_toggles_end_with_the_dictation) {
+    using dictation::clean_transcript;
+    CHECK(clean_transcript("she said open quote wait") == "She said \"wait\"");
+    CHECK(clean_transcript("toggle bold stop") == "**Stop**");
+    CHECK(clean_transcript("toggle bold open parenthesis now") == "**(Now)**");
+    CHECK(clean_transcript("hello toggle bold") == "Hello");  // nothing to make bold
+    CHECK(clean_transcript("toggle italics hi new line") == "*Hi*\n");
+
+    using dictation::Result;
     RecordingTypist t;
-    dictation::Format f;
+    dictation::Cursor cursor;
     const auto say = [&](const char* text, std::uint64_t window = 7) {
         t.typed.clear();
         t.focus = window;
-        dictation::deliver(t, text, window, &f);
-        return t.typed;
+        return dictation::deliver(t, text, window, &cursor);
     };
-    CHECK(say("she said open quote") == "She said \"");
-    CHECK(say("wait") == "Wait");
-    CHECK(say("for me end quote") == " For me\" ");
-
-    say("toggle bullets");
-    CHECK(say("hello", 8) == "Hello ");  // another window starts afresh
+    CHECK(say("toggle bullets").result == Result::Toggled && t.typed.empty());
+    say("apples");
+    CHECK(t.typed == "Apples ");
+    say("toggle bullets pears");
+    CHECK(t.typed == "- Pears ");
+    say("toggle bullets plums");  // saying it again carries the list on
+    CHECK(t.typed == "\n- Plums ");
+    say("thanks");  // anything else goes below it
+    CHECK(t.typed == "\n\nThanks ");
+    say("bye");
+    CHECK(t.typed == "Bye ");
+    say("toggle numbers one");
+    say("hello", 8);
+    CHECK(t.typed == "Hello ");  // another window
 }
 
 TEST(dictation_binding_clashes) {

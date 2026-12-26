@@ -301,7 +301,7 @@ struct Assistant::Impl {
                 std::lock_guard<std::mutex> lk(dictation_mu);  // never interleave two dictations
                 std::string text = speech ? speech->transcribe(samples) : std::string();
                 if (!quitting) {
-                    auto d = dictation::deliver(*typist, text, focus, &dictation_format);
+                    auto d = dictation::deliver(*typist, text, focus, &dictation_cursor);
                     log("dictation: result %d, %zu characters", (int)d.result, d.text.size());
                     ui.post([this, d] { show_dictation_result(d); });
                 }
@@ -313,9 +313,11 @@ struct Assistant::Impl {
     void show_dictation_result(const dictation::Delivery& d) {
         switch (d.result) {
         case dictation::Result::Typed:
-            ui.toast(CardKind::Done, d.notice.empty() ? "Typed" : "Typed - " + d.notice, d.text, 2);
+            ui.toast(CardKind::Done, "Typed", d.text, 2);
             break;
-        case dictation::Result::Switched: ui.toast(CardKind::Info, d.notice, "", 2.5); break;
+        case dictation::Result::Toggled:
+            ui.toast(CardKind::Info, "Nothing typed", "A toggle lasts until you let go: say what to type after it.", 4);
+            break;
         case dictation::Result::Nothing: ui.toast(CardKind::Info, "Didn't catch that", "No speech detected.", 2.5); break;
         case dictation::Result::Password:
             ui.toast(CardKind::Error, "Password field", "Dictation never types into password fields.", 4);
@@ -925,7 +927,7 @@ struct Assistant::Impl {
     std::vector<platform::Binding> dictation_bindings;  // UI thread
     bool press_dictation = false;                       // the current recording is a dictation
     std::mutex dictation_mu;
-    dictation::Format dictation_format;                 // lists and open quotes (guarded by dictation_mu)
+    dictation::Cursor dictation_cursor;                 // guarded by dictation_mu
     bool hotkeys_started = false;
     bool shut_down = false;
 
