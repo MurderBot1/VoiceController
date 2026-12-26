@@ -16,7 +16,7 @@ namespace vc::qt {
 class Tray : public QObject {
     Q_OBJECT
 public:
-    enum class Icon { Idle, Active, Error };
+    enum class Icon { Idle, Active, Error, Paused };
 
     explicit Tray(QObject* parent = nullptr);
     ~Tray() override;
@@ -35,12 +35,14 @@ public:
     QString backend_text() const { return backend_text_; }
     void set_version(const QString& version);
     void set_tts_enabled(bool on);
+    void set_paused(bool on);  // checks "Pause listening" without emitting
     bool tts_enabled() const;
     void set_available_update(const QString& version);  // empty = no pending update
     QString available_update() const { return available_update_; }
 
     QMenu* menu() const { return menu_; }
     QAction* settings_action() const { return settings_action_; }
+    QAction* pause_action() const { return pause_action_; }
     QAction* tts_action() const { return tts_action_; }
     QAction* check_updates_action() const { return check_updates_action_; }
     QAction* install_update_action() const { return install_update_action_; }
@@ -51,6 +53,7 @@ public:
 
 signals:
     void settings_requested();
+    void pause_toggled(bool on);
     void voice_feedback_toggled(bool on);
     void check_updates_requested();
     void install_update_requested();
@@ -68,13 +71,14 @@ private:
     QAction* backend_action_ = nullptr;
     QAction* install_update_action_ = nullptr;
     QAction* settings_action_ = nullptr;
+    QAction* pause_action_ = nullptr;
     QAction* tts_action_ = nullptr;
     QAction* check_updates_action_ = nullptr;
     QAction* repair_action_ = nullptr;
     QAction* open_data_action_ = nullptr;
     QAction* open_logs_action_ = nullptr;
     QAction* quit_action_ = nullptr;
-    QIcon icons_[3];
+    QIcon icons_[4];
     Icon icon_ = Icon::Idle;
     bool visible_ = false;
     QString tooltip_ = QStringLiteral("VoiceController");

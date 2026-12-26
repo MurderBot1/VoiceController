@@ -15,6 +15,7 @@ struct Config {
     std::string dictation_bindings;  // hold to type what you say; empty = dictation off
     bool suppress_default_action = true;
     int min_hold_ms = 200;
+    bool paused = false;  // tray "Pause listening": no button is watched until resumed
 
     // overlay
     std::string corner = "bottom_right";  // bottom_right | bottom_left

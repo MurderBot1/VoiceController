@@ -35,6 +35,7 @@ QIcon Tray::make_icon(Icon i, bool template_image) {
     } else {
         const QColor disc = i == Icon::Active  ? QColor(0xEF, 0x4D, 0x54)
                             : i == Icon::Error ? QColor(0xF5, 0xA6, 0x23)
+                            : i == Icon::Paused ? QColor(0x80, 0x80, 0x80)
                                                : QColor(0x40, 0x80, 0xFF);
         p.setPen(Qt::NoPen);
         p.setBrush(disc);
@@ -63,7 +64,7 @@ QIcon Tray::make_icon(Icon i, bool template_image) {
 
 Tray::Tray(QObject* parent) : QObject(parent) {
     const bool tmpl = use_template_icon();
-    for (int i = 0; i < 3; ++i) icons_[i] = make_icon(static_cast<Icon>(i), tmpl);
+    for (int i = 0; i < 4; ++i) icons_[i] = make_icon(static_cast<Icon>(i), tmpl);
 
     menu_ = new QMenu();
     title_action_ = menu_->addAction(QStringLiteral("VoiceController"));
@@ -77,6 +78,11 @@ Tray::Tray(QObject* parent) : QObject(parent) {
     install_update_action_->setObjectName(QStringLiteral("installUpdateAction"));
     install_update_action_->setVisible(false);
     connect(install_update_action_, &QAction::triggered, this, &Tray::install_update_requested);
+
+    pause_action_ = menu_->addAction(QStringLiteral("Pause listening"));
+    pause_action_->setObjectName(QStringLiteral("pauseAction"));
+    pause_action_->setCheckable(true);
+    connect(pause_action_, &QAction::toggled, this, &Tray::pause_toggled);
 
     settings_action_ = menu_->addAction(QStringLiteral("Settings..."));
     settings_action_->setObjectName(QStringLiteral("settingsAction"));
@@ -168,6 +174,12 @@ void Tray::set_tts_enabled(bool on) {
     if (!tts_action_) return;
     const QSignalBlocker block(tts_action_);
     tts_action_->setChecked(on);
+}
+
+void Tray::set_paused(bool on) {
+    if (!pause_action_) return;
+    const QSignalBlocker block(pause_action_);
+    pause_action_->setChecked(on);
 }
 
 bool Tray::tts_enabled() const { return tts_action_ && tts_action_->isChecked(); }

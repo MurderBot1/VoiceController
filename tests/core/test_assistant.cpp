@@ -997,6 +997,29 @@ TEST(assistant_dictation_types_without_the_agent) {
     CHECK(e.hotkeys->bindings.size() == 1);
 }
 
+TEST(assistant_pause_stops_watching_the_buttons) {
+    Env e("pause");
+    e.cfg.dictation_bindings = "key:f13";
+    auto a = e.make();
+    a->start();
+    CHECK(wait_ui(e.ui, [&] { return a->speech_ready(); }));
+    CHECK(e.hotkeys && e.hotkeys->bindings.size() == 2);
+    if (!e.hotkeys || e.hotkeys->bindings.size() != 2) return;
+    const platform::Binding b = e.hotkeys->bindings[0];
+
+    e.cfg.paused = true;
+    a->apply_config();
+    CHECK(e.hotkeys->bindings.empty());
+    e.hotkeys->fire(true, b);  // an event that was already on its way
+    e.ui.pump();
+    CHECK(!e.ui.listening);
+
+    e.cfg.paused = false;
+    a->apply_config();
+    CHECK(e.hotkeys->bindings.size() == 2);
+    a->shutdown();
+}
+
 #ifdef _WIN32
 TEST(assistant_timer_alert_is_a_card_that_sounds_and_speaks) {
     Env e("alert");

@@ -52,6 +52,8 @@ QString path_to_qstring(const std::filesystem::path& p) { return QString::fromUt
 QtFrontend::QtFrontend(Config& cfg, QObject* parent) : QObject(parent), cfg_(cfg), hud_(std::make_unique<HudOverlay>()) {
     tray_.set_version(QString::fromLatin1(VC_VERSION_STRING));
     tray_.set_tts_enabled(cfg_.tts_enabled);
+    tray_.set_paused(cfg_.paused);
+    show_tray_state();
 
     hud_->configure(cfg_.corner, cfg_.opacity, cfg_.hud_monitor);
     hud_->set_level_source([this] { return assistant_ ? assistant_->mic_level() : 0.0f; });
@@ -65,6 +67,7 @@ QtFrontend::QtFrontend(Config& cfg, QObject* parent) : QObject(parent), cfg_(cfg
         });
 
     connect(&tray_, &Tray::settings_requested, this, [this] { on_settings(); });
+    connect(&tray_, &Tray::pause_toggled, this, [this](bool on) { on_pause_toggled(on); });
     connect(&tray_, &Tray::voice_feedback_toggled, this, [this](bool on) { on_voice_feedback_toggled(on); });
     connect(&tray_, &Tray::check_updates_requested, this, [this] { check_for_updates(true, false); });
     connect(&tray_, &Tray::install_update_requested, this, [this] {
@@ -134,6 +137,7 @@ void QtFrontend::apply_config() {
     hud_->configure(cfg_.corner, cfg_.opacity, cfg_.hud_monitor);
     hud_->refresh_theme();
     tray_.set_tts_enabled(cfg_.tts_enabled);
+    tray_.set_paused(cfg_.paused);
 }
 
 void QtFrontend::shutdown() {
@@ -201,7 +205,7 @@ void QtFrontend::speech_status(bool ready, const std::string& backend_text) {
     if (ready) {
         backend_text_ = QString::fromStdString(backend_text);
         tray_.set_backend_text(backend_text_);
-        tray_.set_tooltip(QStringLiteral("VoiceController - ") + backend_text_);
+        show_tray_state();
     } else if (backend_text == "unavailable") {
         tray_.set_icon(Tray::Icon::Error);
         tray_.set_tooltip(QStringLiteral("VoiceController - speech unavailable"));
@@ -211,7 +215,7 @@ void QtFrontend::speech_status(bool ready, const std::string& backend_text) {
 void QtFrontend::open_settings(bool first_run) { SettingsWindow::show(first_run); }
 
 void QtFrontend::set_recording(bool recording) {
-    tray_.set_icon(recording ? Tray::Icon::Active : Tray::Icon::Idle);
+    tray_.set_icon(recording ? Tray::Icon::Active : cfg_.paused ? Tray::Icon::Paused : Tray::Icon::Idle);
 }
 
 bool QtFrontend::confirm(const std::string& description) {
@@ -252,6 +256,20 @@ void QtFrontend::post(std::function<void()> fn) {
 // ---------------------------------------------------------------------------------------------------- tray actions
 
 void QtFrontend::on_settings() { open_settings(false); }
+
+void QtFrontend::on_pause_toggled(bool on) {
+    cfg_.paused = on;
+    save_config();
+    if (assistant_) assistant_->apply_config();
+    show_tray_state();
+    toast(core::CardKind::Info, on ? "Paused" : "Listening again", "", 2);
+}
+
+void QtFrontend::show_tray_state() {
+    tray_.set_icon(cfg_.paused ? Tray::Icon::Paused : Tray::Icon::Idle);
+    const QString state = cfg_.paused ? QStringLiteral("paused") : backend_text_;
+    tray_.set_tooltip(state.isEmpty() ? QStringLiteral("VoiceController") : QStringLiteral("VoiceController - ") + state);
+}
 
 void QtFrontend::on_voice_feedback_toggled(bool on) {
     cfg_.tts_enabled = on;

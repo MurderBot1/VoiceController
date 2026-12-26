@@ -18,7 +18,8 @@ HICON Tray::make_icon(Icon i) {
     ReleaseDC(nullptr, dc);
 
     uint32_t* px = static_cast<uint32_t*>(bits);
-    COLORREF c = i == Icon::Active ? RGB(239, 77, 84) : i == Icon::Error ? RGB(245, 166, 35) : RGB(64, 128, 255);
+    COLORREF c = i == Icon::Active ? RGB(239, 77, 84) : i == Icon::Error ? RGB(245, 166, 35)
+               : i == Icon::Paused ? RGB(128, 128, 128) : RGB(64, 128, 255);
     float cr = GetRValue(c), cg = GetGValue(c), cb = GetBValue(c);
     for (int y = 0; y < S; ++y)
         for (int x = 0; x < S; ++x) {
@@ -47,7 +48,7 @@ HICON Tray::make_icon(Icon i) {
 }
 
 bool Tray::create(HWND hwnd, UINT msg) {
-    for (int i = 0; i < 3; ++i) icons_[i] = make_icon((Icon)i);
+    for (int i = 0; i < 4; ++i) icons_[i] = make_icon((Icon)i);
     nid_ = {};
     nid_.cbSize = sizeof(nid_);
     nid_.hWnd = hwnd;

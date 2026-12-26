@@ -29,6 +29,7 @@ private:
     static LRESULT CALLBACK wnd_proc(HWND, UINT, WPARAM, LPARAM);
     LRESULT handle(UINT, WPARAM, LPARAM);
     void show_menu();
+    void show_tray_state();  // icon and tooltip: paused or ready
     void apply_config();
     void install_services();
     void relaunch(const wchar_t* flag = L"--restarted");

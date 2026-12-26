@@ -87,6 +87,11 @@ TEST(qt_frontend_tray_actions_update_config) {
     cfg.failed_backends = {"cuda"};
     QtFrontend fe(cfg);
 
+    fe.tray().pause_action()->trigger();
+    CHECK(cfg.paused);
+    CHECK(fe.tray().icon() == Tray::Icon::Paused);
+    fe.tray().pause_action()->trigger();
+    CHECK(!cfg.paused);
     fe.tray().tts_action()->trigger();  // toggles Voice feedback off
     CHECK(!cfg.tts_enabled);
     CHECK(!fe.tray().tts_enabled());

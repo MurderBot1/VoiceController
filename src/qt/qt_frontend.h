@@ -84,6 +84,8 @@ signals:
 private:
     void on_settings();
     void on_voice_feedback_toggled(bool on);
+    void on_pause_toggled(bool on);
+    void show_tray_state();  // icon and tooltip: paused or ready
     void on_repair();
     void on_open_data();
     void on_open_logs();

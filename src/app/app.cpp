@@ -17,7 +17,7 @@
 namespace vc {
 namespace {
 constexpr UINT kCmdQuit = 1001, kCmdOpenLogs = 1002, kCmdOpenFolder = 1003, kCmdToggleTts = 1004,
-               kCmdSettings = 1005, kCmdCheckUpdate = 1006, kCmdInstallUpdate = 1007, kCmdRepair = 1008;
+               kCmdSettings = 1005, kCmdCheckUpdate = 1006, kCmdInstallUpdate = 1007, kCmdRepair = 1008, kCmdPause = 1009;
 constexpr UINT_PTR kTimerUpdateFirst = 101, kTimerUpdatePeriodic = 102, kTimerApplyUpdate = 103;
 HudKind hud_kind(core::CardKind k) {
     switch (k) {
@@ -53,6 +53,7 @@ int App::run(HINSTANCE inst) {
     if (!overlay_.create(inst)) log("overlay creation failed");
     overlay_.set_level_source([this] { return assistant_ ? assistant_->mic_level() : 0.f; });
     tray_.create(hwnd_, WM_VC_TRAY);
+    show_tray_state();
     ui::set_mode(cfg_.theme);
     overlay_.configure(cfg_.corner, cfg_.opacity, cfg_.hud_monitor);
     log("VoiceController v%s started (%s)", VC_VERSION_STRING, install::is_dev_build() ? "dev build" : "installed");
@@ -102,7 +103,10 @@ void App::apply_config() {
 void App::open_settings(bool first_run) {
     SettingsWindow::open(inst_, cfg_, hw_, first_run, [this](const Config& c) {
         bool backend_changed = c.backend_override != cfg_.backend_override;
-        cfg_ = c; apply_config();
+        const bool paused = cfg_.paused;  // the tray may have changed it while Settings was open
+        cfg_ = c; cfg_.paused = paused;
+        if (c.paused != paused) cfg_.save();
+        apply_config();
         if (running_from_install_dir()) install::set_autostart(cfg_.autostart);
         toast(core::CardKind::Info, backend_changed ? "Restarting to apply the speech engine change..." : "Settings saved", "", 2);
         if (backend_changed) relaunch();
@@ -153,6 +157,12 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         case kCmdQuit: DestroyWindow(hwnd_); break;
         case kCmdOpenLogs: ShellExecuteW(nullptr, L"open", (app_dir() / L"logs").c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
         case kCmdSettings: open_settings(false); break;
+        case kCmdPause:
+            cfg_.paused = !cfg_.paused; cfg_.save();
+            if (assistant_) assistant_->apply_config();
+            show_tray_state();
+            toast(core::CardKind::Info, cfg_.paused ? "Paused" : "Listening again", "", 2);
+            break;
         case kCmdOpenFolder: ShellExecuteW(nullptr, L"open", app_dir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
         case kCmdToggleTts:
             cfg_.tts_enabled = !cfg_.tts_enabled; cfg_.save();
@@ -174,6 +184,12 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(hwnd_, m, w, l);
 }
 
+void App::show_tray_state() {
+    tray_.set_icon(cfg_.paused ? Tray::Icon::Paused : Tray::Icon::Idle);
+    const std::string state = cfg_.paused ? "paused" : backend_text_;
+    tray_.set_tooltip(widen(state.empty() ? std::string("VoiceController") : "VoiceController - " + state));
+}
+
 void App::show_menu() {
     HMENU menu = CreatePopupMenu();
     auto add = [&](UINT flags, UINT id, const wchar_t* text) { AppendMenuW(menu, flags, id, text); };
@@ -182,6 +198,7 @@ void App::show_menu() {
     if (!backend_text_.empty()) add(MF_STRING | MF_GRAYED, 0, widen(backend_text_).c_str());
     add(MF_SEPARATOR, 0, nullptr);
     if (pending_.available) add(MF_STRING, kCmdInstallUpdate, (L"Install update v" + widen(pending_.version) + L" and restart").c_str());
+    add(MF_STRING | (cfg_.paused ? MF_CHECKED : 0), kCmdPause, L"Pause listening");
     add(MF_STRING, kCmdSettings, L"Settings...");
     add(MF_STRING | (cfg_.tts_enabled ? MF_CHECKED : 0), kCmdToggleTts, L"Voice feedback");
     add(MF_STRING, kCmdCheckUpdate, L"Check for updates"); add(MF_STRING, kCmdRepair, L"Repair downloads");
@@ -206,9 +223,9 @@ void App::toast(core::CardKind kind, const std::string& title, const std::string
 }
 int App::selected_card() const { return overlay_.selected(); }
 void App::clear_selection() { overlay_.set_selected(0); } void App::set_selected_card(int id) { overlay_.set_selected(id); }
-void App::set_recording(bool recording) { tray_.set_icon(recording ? Tray::Icon::Active : Tray::Icon::Idle); } void App::post(std::function<void()> fn) { ui_post(std::move(fn)); }
+void App::set_recording(bool recording) { tray_.set_icon(recording ? Tray::Icon::Active : cfg_.paused ? Tray::Icon::Paused : Tray::Icon::Idle); } void App::post(std::function<void()> fn) { ui_post(std::move(fn)); }
 void App::speech_status(bool ready, const std::string& backend_text) {
-    if (ready) { backend_text_ = backend_text; tray_.set_tooltip(widen("VoiceController - " + backend_text)); }
+    if (ready) { backend_text_ = backend_text; show_tray_state(); }
     else if (backend_text == "unavailable") {
         tray_.set_icon(Tray::Icon::Error); tray_.set_tooltip(L"VoiceController - speech unavailable");
     }

@@ -191,7 +191,12 @@ struct Assistant::Impl {
     }
 
     void apply_config() {
-        if (audio_sink && !cfg.tts_enabled) audio_sink->stop();
+        if (audio_sink && (!cfg.tts_enabled || cfg.paused)) audio_sink->stop();
+        if (cfg.paused && audio_source && audio_source->recording()) {  // whatever was being said is dropped
+            audio_source->stop();
+            ui.set_recording(false);
+            ui.hide_listening();
+        }
         push_hotkey_bindings();
     }
 
@@ -203,6 +208,7 @@ struct Assistant::Impl {
         auto all = bindings_from_config(cfg);
         dictation_bindings = dictation_from_config(cfg, all);
         all.insert(all.end(), dictation_bindings.begin(), dictation_bindings.end());
+        if (cfg.paused) all.clear();  // nothing is watched, so the buttons do what they normally do
         if (hotkeys) hotkeys->set_bindings(all);
     }
 
@@ -225,6 +231,7 @@ struct Assistant::Impl {
     }
 
     void on_ptt(bool down, const platform::Binding& which) {
+        if (down && cfg.paused) return;
         if (down) {
             bool was_speaking = audio_sink && audio_sink->playing();
             if (audio_sink) audio_sink->stop();  // barge-in: pressing the button interrupts speech
@@ -294,7 +301,7 @@ struct Assistant::Impl {
                 std::lock_guard<std::mutex> lk(dictation_mu);  // never interleave two dictations
                 std::string text = speech ? speech->transcribe(samples) : std::string();
                 if (!quitting) {
-                    auto d = dictation::deliver(*typist, text, focus);
+                    auto d = dictation::deliver(*typist, text, focus, &dictation_format);
                     log("dictation: result %d, %zu characters", (int)d.result, d.text.size());
                     ui.post([this, d] { show_dictation_result(d); });
                 }
@@ -305,7 +312,10 @@ struct Assistant::Impl {
 
     void show_dictation_result(const dictation::Delivery& d) {
         switch (d.result) {
-        case dictation::Result::Typed: ui.toast(CardKind::Done, "Typed", d.text, 2); break;
+        case dictation::Result::Typed:
+            ui.toast(CardKind::Done, d.notice.empty() ? "Typed" : "Typed - " + d.notice, d.text, 2);
+            break;
+        case dictation::Result::Switched: ui.toast(CardKind::Info, d.notice, "", 2.5); break;
         case dictation::Result::Nothing: ui.toast(CardKind::Info, "Didn't catch that", "No speech detected.", 2.5); break;
         case dictation::Result::Password:
             ui.toast(CardKind::Error, "Password field", "Dictation never types into password fields.", 4);
@@ -836,7 +846,8 @@ struct Assistant::Impl {
                 if (r.backend != Backend::Cpu && !gpu.empty()) text += " (" + gpu + ")";
                 { std::lock_guard<std::mutex> lk(backend_mu); backend_text = text; }
                 ui.speech_status(true, text);
-                ui.toast(CardKind::Info, "Ready", "Hold the mouse side button and speak.  " + text, 4);
+                if (cfg.paused) ui.toast(CardKind::Info, "Paused", "Resume it from the tray icon menu.", 4);
+                else ui.toast(CardKind::Info, "Ready", "Hold the mouse side button and speak.  " + text, 4);
             });
         });
     }
@@ -914,6 +925,7 @@ struct Assistant::Impl {
     std::vector<platform::Binding> dictation_bindings;  // UI thread
     bool press_dictation = false;                       // the current recording is a dictation
     std::mutex dictation_mu;
+    dictation::Format dictation_format;                 // lists and open quotes (guarded by dictation_mu)
     bool hotkeys_started = false;
     bool shut_down = false;
 

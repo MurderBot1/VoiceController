@@ -8,7 +8,7 @@ namespace vc {
 
 class Tray {
 public:
-    enum class Icon { Idle, Active, Error };
+    enum class Icon { Idle, Active, Error, Paused };
     ~Tray();
     bool create(HWND hwnd, UINT callback_msg);
     void set_icon(Icon i);
@@ -17,7 +17,7 @@ public:
 private:
     HICON make_icon(Icon i);
     NOTIFYICONDATAW nid_{};
-    HICON icons_[3] = {};
+    HICON icons_[4] = {};
     bool added_ = false;
 };
 

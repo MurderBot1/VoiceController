@@ -61,6 +61,57 @@ TEST(dictation_cleanup_keeps_literal_phrases) {
     CHECK(clean_transcript("brand new") == "Brand new");
 }
 
+TEST(dictation_quotes_brackets_and_styles) {
+    using dictation::clean_transcript;
+    CHECK(clean_transcript("He said, start quote, hello there, end quote.") == "He said, \"hello there\".");
+    CHECK(clean_transcript("Open quote hello. End quote.") == "\"Hello.\"");
+    CHECK(clean_transcript("see open parenthesis page two close parenthesis now") == "See (page two) now");
+    CHECK(clean_transcript("this is toggle bold very toggle bold important") == "This is **very** important");
+    CHECK(clean_transcript("run toggle code make toggle code") == "Run `make`");
+    CHECK(clean_transcript("Read the end quote carefully.") == "Read the end quote carefully.");
+}
+
+TEST(dictation_lists_carry_over) {
+    using dictation::Result;
+    RecordingTypist t;
+    dictation::Format f;
+    const auto say = [&](const char* text) {
+        t.typed.clear();
+        return dictation::deliver(t, text, 7, &f);
+    };
+    auto d = say("Toggle bullets.");
+    CHECK(d.result == Result::Switched && d.notice == "Bullets on" && t.typed.empty());
+    say("apples");
+    CHECK(t.typed == "- Apples ");
+    say("pears new line plums");
+    CHECK(t.typed == "\n- Pears\n- Plums ");
+    say("toggle bullets thanks");
+    CHECK(t.typed == "\n\nThanks ");
+
+    say("toggle numbers one new line two");
+    CHECK(t.typed == "\n1. One\n2. Two ");
+    say("toggle numbers");
+    say("toggle boxes milk");
+    CHECK(t.typed == "\n\n- [ ] Milk ");
+}
+
+TEST(dictation_open_quote_spans_two_dictations) {
+    RecordingTypist t;
+    dictation::Format f;
+    const auto say = [&](const char* text, std::uint64_t window = 7) {
+        t.typed.clear();
+        t.focus = window;
+        dictation::deliver(t, text, window, &f);
+        return t.typed;
+    };
+    CHECK(say("she said open quote") == "She said \"");
+    CHECK(say("wait") == "Wait");
+    CHECK(say("for me end quote") == " For me\" ");
+
+    say("toggle bullets");
+    CHECK(say("hello", 8) == "Hello ");  // another window starts afresh
+}
+
 TEST(dictation_binding_clashes) {
     CHECK(clash("mouse:x1", "mouse:x1"));
     CHECK(!clash("mouse:x1", "mouse:x2"));
